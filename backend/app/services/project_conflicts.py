@@ -3,6 +3,9 @@ from __future__ import annotations
 from datetime import datetime
 import hashlib
 import json
+import re
+import unicodedata
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -41,12 +44,55 @@ def normalize_client_name(name: str | None) -> str:
     return "".join(ch for ch in text if not ch.isspace() and ch not in ignored)
 
 
-def has_four_shared_chars(left: str, right: str) -> bool:
-    if left and left == right:
+def _normalized_text(value: str | None) -> str:
+    return "".join(c.lower() for c in unicodedata.normalize("NFKC", value or "") if c.isalnum())
+
+
+def clients_match(left: str, right: str) -> bool:
+    left, right = _normalized_text(left), _normalized_text(right)
+    if not left or not right:
+        return False
+    if left == right:
         return True
-    left_chars = set(left)
-    right_chars = set(right)
-    return len(left_chars & right_chars) >= 4
+    # Ordered similarity: four scattered common characters are not identity evidence.
+    match = SequenceMatcher(None, left, right, autojunk=False)
+    return match.ratio() >= 0.90 and match.find_longest_match().size >= 4
+
+
+def _explicit_target(snapshot) -> tuple[str, str] | None:
+    """Extract only explicit title structures; ambiguity must retain the review lock."""
+    title = _normalized_text(snapshot.project_name)
+    client = _normalized_text(snapshot.client_name)
+    if client and title.startswith(client):
+        title = title[len(client):]
+    # Holding subjects may be companies or people. Anchor at the economic action
+    # so the client's own name and generic appraisal wording do not dominate.
+    scope = re.split(r"涉及|事宜所涉及|事宜所涉", title)[-1]
+    if len(re.findall(r"有限责任公司|股份有限公司|有限公司|合伙企业|景区", scope)) > 1:
+        return None
+    holder = re.search(r"(?:^|为)(.+?)(?:持有|所有)的?", scope)
+    if holder and not re.search(r"拟|收购|转让|出资|评估|及|与|和", holder.group(1)):
+        return "holder", normalize_client_name(holder.group(1))
+    company = re.match(r"(.+?(?:有限责任公司|股份有限公司|有限公司|合伙企业))", scope)
+    if company and scope != title:
+        return "company", normalize_client_name(company.group(1))
+    scenic = re.search(r"(?:拟)?(?:转让|收购)(.+?景区)", title)
+    if scenic:
+        return "scenic", scenic.group(1)
+    return None
+
+
+def is_suspected_duplicate(left, right) -> bool:
+    if not clients_match(left.normalized_client_name, right.normalized_client_name):
+        return False
+    a, b = _explicit_target(left), _explicit_target(right)
+    if a and b and a[0] == b[0]:
+        # Near spellings, abbreviations and overlapping scopes remain suspicious.
+        x, y = a[1], b[1]
+        if x and y and x not in y and y not in x:
+            if SequenceMatcher(None, x, y, autojunk=False).ratio() < 0.85:
+                return False
+    return True
 
 
 def get_unresolved_conflicts(db: Session, project_id: int) -> list[ProjectConflictRecord]:
@@ -69,18 +115,28 @@ def get_unresolved_conflicts(db: Session, project_id: int) -> list[ProjectConfli
         evaluation = db.query(ProjectConflictEvaluation).filter_by(conflict_id=row.id).first()
         if row.status == "PENDING" and evaluation:
             sa, sb = db.get(ProjectConflictSnapshot, row.snapshot_a_id), db.get(ProjectConflictSnapshot, row.snapshot_b_id)
-            if sa and sb and _evidence(sa, sb)[0] != evaluation.fingerprint:
+            if sa and sb and not _evaluation_matches(evaluation, sa, sb):
                 continue
         result.append(row)
     return result
 
 
-def _evidence(a, b):
+def _evidence(a, b, *, legacy=False):
     data = [{"project_id": s.project_id, "client": s.normalized_client_name,
              "amount": str(s.project_amount), "base_date": str(s.valuation_base_date)}
             for s in sorted((a, b), key=lambda s: s.project_id)]
+    if not legacy:
+        for item, snapshot in zip(data, sorted((a, b), key=lambda s: s.project_id)):
+            item["project_name"] = _normalized_text(snapshot.project_name)
     evidence = json.dumps(data, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(evidence.encode()).hexdigest(), evidence
+
+
+def _evaluation_matches(evaluation, a, b):
+    # Existing decisions did not capture titles: keep them effective until an
+    # existing evidence field changes. Never silently release legacy locks.
+    legacy = all("project_name" not in item for item in json.loads(evaluation.evidence))
+    return _evidence(a, b, legacy=legacy)[0] == evaluation.fingerprint
 
 
 def is_current_conflict(db: Session, record: ProjectConflictRecord) -> bool:
@@ -89,7 +145,7 @@ def is_current_conflict(db: Session, record: ProjectConflictRecord) -> bool:
         return True
     a = db.get(ProjectConflictSnapshot, record.snapshot_a_id)
     b = db.get(ProjectConflictSnapshot, record.snapshot_b_id)
-    return bool(a and b and _evidence(a, b)[0] == evaluation.fingerprint)
+    return bool(a and b and _evaluation_matches(evaluation, a, b))
 
 
 def bootstrap_legacy_conflicts(db: Session) -> None:
@@ -179,13 +235,13 @@ def upsert_conflict_snapshot_and_detect(db: Session, project: Project, work_orde
         .all()
     )
     for other in existing_snapshots:
-        if not has_four_shared_chars(snapshot.normalized_client_name, other.normalized_client_name):
+        if not is_suspected_duplicate(snapshot, other):
             continue
         left_id, right_id = sorted([snapshot.project_id, other.project_id])
         fingerprint, evidence = _evidence(snapshot, other)
-        exists = db.query(ProjectConflictEvaluation.id).filter_by(
-            project_a_id=left_id, project_b_id=right_id, fingerprint=fingerprint).first()
-        if exists:
+        evaluations = db.query(ProjectConflictEvaluation).filter_by(
+            project_a_id=left_id, project_b_id=right_id).all()
+        if any(_evaluation_matches(item, snapshot, other) for item in evaluations):
             continue
         try:
             with db.begin_nested():

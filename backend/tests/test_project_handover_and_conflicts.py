@@ -284,3 +284,91 @@ def test_handover_migration_is_idempotent(db):
     migration.upgrade(); migration.upgrade()
     assert "custodian_member_created" in {c["name"] for c in inspect(connection).get_columns("project_handovers")}
     assert inspect(connection).get_unique_constraints("project_conflict_evaluations")[0]["name"] == "uq_conflict_evaluation"
+
+
+@pytest.mark.parametrize('client,left,right', [
+    ('上海锋域科技有限公司',
+     '上海锋域科技有限公司拟股权转让涉及四川青锋智能科技有限公司股东全部权益价值评估',
+     '上海锋域科技有限公司拟股权收购涉及上海铄橙贸易有限公司股东全部权益价值评估'),
+    ('盛创飞扬(广州)文化传媒科技有限公司',
+     '盛创飞扬(广州)文化传媒科技有限公司股东拟实物出资事宜所涉及广州市杨柳飘飘文化传播有限公司持有待出资设备市场价值资产评估项目',
+     '盛创飞扬(广州)文化传媒科技有限公司拟资产收购事宜所涉及杨健持有待转让设备市场价值资产评估项目'),
+    ('阿克陶县文化体育广播电视和旅游局',
+     '阿克陶县文化体育广播电视和旅游局拟转让木吉火山景区经营权及附属资产使用权项目',
+     '阿克陶县文化体育广播电视和旅游局拟转让喀湖景区经营权及附属资产使用权项目'),
+])
+def test_distinct_explicit_targets_do_not_lock(db, client, left, right):
+    from app.services.project_conflicts import assert_project_can_submit_review
+    owner = user(db, 'owner')
+    p, w = project(db, owner)
+    q, v = project(db, owner, 'P2')
+    p.client_name = q.client_name = client
+    p.project_name, q.project_name = left, right
+    upsert_conflict_snapshot_and_detect(db, p, w, datetime.now())
+    upsert_conflict_snapshot_and_detect(db, q, v, datetime.now())
+    assert db.query(ProjectConflictRecord).count() == 0
+    assert_project_can_submit_review(db, p)
+    assert_project_can_submit_review(db, q)
+
+
+@pytest.mark.parametrize('left,right', [
+    ('广州柏诚智能科技有限公司拟股份制改造涉及经审计后的净资产价值评估', '广州柏诚智能科技有限公司股份制改造项目'),
+    ('拟股权转让涉及四川青锋智能科技有限公司股东全部权益价值评估', '拟收购涉及四川青锋智能科技有限公司全部股权评估项目'),
+    ('设备评估项目', '资产评估项目'),
+    ('拟转让涉及甲公司及乙公司持有设备评估', '拟转让涉及乙公司持有设备评估'),
+])
+def test_suspected_duplicates_lock_both_until_admin_decision(db, left, right):
+    from app.services.project_conflicts import assert_project_can_submit_review
+    owner, admin = user(db, 'owner'), user(db, 'admin', 'ADMIN')
+    p, w = project(db, owner)
+    q, v = project(db, owner, 'P2')
+    p.project_name, q.project_name = left, right
+    upsert_conflict_snapshot_and_detect(db, p, w, datetime.now())
+    upsert_conflict_snapshot_and_detect(db, q, v, datetime.now())
+    for item in (p, q):
+        with pytest.raises(HTTPException) as exc:
+            assert_project_can_submit_review(db, item)
+        assert exc.value.status_code == 400
+    mark_not_conflict(db.query(ProjectConflictRecord).one().id, db, admin)
+    for item in (p, q):
+        assert_project_can_submit_review(db, item)
+
+
+def test_client_matching_requires_ordered_similarity():
+    from app.services.project_conflicts import clients_match
+    assert not clients_match('北京甲乙科技', '乙甲京北贸易')
+    assert not clients_match('', '')
+    assert clients_match('盛创飞扬（广州）文化传媒科技', '盛创飞扬(广州)文化传媒科技')
+
+
+def test_changed_title_requires_new_decision(db):
+    owner, admin = user(db, 'owner'), user(db, 'admin', 'ADMIN')
+    p, w = project(db, owner)
+    q, v = project(db, owner, 'P2')
+    upsert_conflict_snapshot_and_detect(db, p, w, datetime.now())
+    upsert_conflict_snapshot_and_detect(db, q, v, datetime.now())
+    mark_not_conflict(db.query(ProjectConflictRecord).one().id, db, admin)
+    p.project_name = '新的设备评估项目'
+    upsert_conflict_snapshot_and_detect(db, p, w, datetime.now())
+    assert len(get_unresolved_conflicts(db, p.id)) == 1
+
+
+def test_pre_upgrade_decision_and_pending_lock_survive(db):
+    from app.services.project_conflicts import _evidence, is_current_conflict
+    from app.models.project_conflict import ProjectConflictSnapshot
+    owner, admin = user(db, 'owner'), user(db, 'admin', 'ADMIN')
+    p, w = project(db, owner)
+    q, v = project(db, owner, 'P2')
+    upsert_conflict_snapshot_and_detect(db, p, w, datetime.now())
+    upsert_conflict_snapshot_and_detect(db, q, v, datetime.now())
+    record = db.query(ProjectConflictRecord).one()
+    evaluation = db.query(ProjectConflictEvaluation).one()
+    a, b = db.get(ProjectConflictSnapshot, record.snapshot_a_id), db.get(ProjectConflictSnapshot, record.snapshot_b_id)
+    evaluation.fingerprint, evaluation.evidence = _evidence(a, b, legacy=True)
+    db.flush()
+    assert is_current_conflict(db, record)
+    assert len(get_unresolved_conflicts(db, p.id)) == 1
+    mark_not_conflict(record.id, db, admin)
+    upsert_conflict_snapshot_and_detect(db, p, w, datetime.now())
+    assert db.query(ProjectConflictRecord).count() == 1
+    assert not get_unresolved_conflicts(db, p.id)
