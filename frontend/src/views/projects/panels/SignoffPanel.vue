@@ -48,7 +48,7 @@
             </div>
           </div>
 
-          <el-alert v-if="pendingFileLabel" type="warning" :closable="false" :title="'文印室要求补传' + pendingFileLabel + '，上传新版后可重新签发。'" />
+          <el-alert v-if="pendingFileLabel" type="warning" :closable="false" :title="'请重新上传' + pendingFileLabel + '，上传新版后可重新签发。'" />
           <el-form label-width="120px">
             <el-form-item label="报告附件">
               <el-upload :auto-upload="false" :on-change="onFormalReportSelected" :show-file-list="false" :disabled="isUploading">
@@ -169,7 +169,8 @@
           <div class="signoff-actions signoff-actions--left">
             <el-button type="success" @click="onApproveSignoff">同意签发</el-button>
             <el-button type="warning" plain @click="onReturnThird">报告需修改，返回三审</el-button>
-            <el-button type="danger" plain @click="onReturnOwnerUpload">附件或合同错误，退回项目负责人</el-button>
+            <el-button type="danger" plain :disabled="returnSubmitting" @click="onReturnOwnerUpload('FORMAL_REPORT')">退回负责人重新提交报告附件</el-button>
+            <el-button type="danger" plain :disabled="returnSubmitting" @click="onReturnOwnerUpload('FINAL_CONTRACT_SCAN')">退回负责人重新提交合同扫描件</el-button>
           </div>
         </section>
 
@@ -232,10 +233,12 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, type UploadFile } from 'element-plus'
 import UploadProgressInline from '@/components/common/UploadProgressInline.vue'
+import { canReviewSignoff } from '@/utils/signoffAccess'
 import type { ProjectFlowData } from '@/api/projectFlow'
 import { downloadWorkOrderFile, listWorkOrderFiles, uploadWorkOrderFile, type WorkOrderFileItem } from '@/api/files'
 import {
   approveSignoff,
+  type SignoffReturnFile,
   enterSignoffReview,
   returnSignoffToOwnerUpload,
   returnSignoffToThird,
@@ -255,6 +258,7 @@ const signerOne = ref('')
 const signerTwo = ref('')
 const approveDialogVisible = ref(false)
 const approveSubmitting = ref(false)
+const returnSubmitting = ref(false)
 const approveDraft = ref<{ print_room_handler_id?: number }>({
   print_room_handler_id: undefined,
 })
@@ -280,11 +284,7 @@ const canOwnerUpload = computed(() =>
   props.flowInfo?.current_work_order_status === 'WAIT_OWNER_SIGNOFF_UPLOAD' &&
   ['项目负责人', '项目组成员', '创建人'].includes(props.flowInfo?.user_role_in_project || '')
 )
-const canSignoff = computed(() =>
-  props.flowInfo?.current_work_order_status === 'SIGNOFF_REVIEWING' &&
-  canHandleProjectSignoffByRole.value &&
-  (!props.flowInfo?.chief_appraiser_user_id || props.flowInfo?.chief_appraiser_user_id === currentUserId.value)
-)
+const canSignoff = computed(() => canReviewSignoff(props.flowInfo, props.userRoles, currentUserId.value))
 const canAssignPrintRoomAfterSignoff = computed(() =>
   props.flowInfo?.current_work_order_status === 'THIRD_APPROVED_WAIT_PRINTROOM' &&
   canHandleProjectSignoffByRole.value &&
@@ -463,11 +463,16 @@ async function onReturnThird() {
   emit('changed')
 }
 
-async function onReturnOwnerUpload() {
-  if (!props.workOrderId) return
-  await returnSignoffToOwnerUpload(props.workOrderId)
-  ElMessage.success('已退回项目负责人上传附件')
-  emit('changed')
+async function onReturnOwnerUpload(category: SignoffReturnFile) {
+  if (!props.workOrderId || returnSubmitting.value) return
+  returnSubmitting.value = true
+  try {
+    const result = await returnSignoffToOwnerUpload(props.workOrderId, category)
+    ElMessage.success(result.message)
+    emit('changed')
+  } finally {
+    returnSubmitting.value = false
+  }
 }
 
 function download(file: WorkOrderFileItem) {

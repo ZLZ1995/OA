@@ -98,6 +98,49 @@ def _seed_bundle(db: Session, eval_nature: str) -> tuple[User, User, User, User,
     return leader, member, first, second, third, work_order
 
 
+def test_assigned_third_reviewer_can_route_only_the_old_print_rollback():
+    import pytest
+    from fastapi import HTTPException
+    from app.api.v1.print_room import return_print_attachment
+    from app.api.v1.projects import get_project_flow
+    from app.models.workflow_log import WorkflowLog
+    from app.schemas.print_room import PrintRoomAttachmentReturnRequest
+
+    db = _build_session()
+    leader, _, _, other, third, order = _seed_bundle(db, "非国有资产评估业务")
+    order.current_status = "THIRD_APPROVED_WAIT_PRINTROOM"
+    order.current_handler_user_id = third.id
+    db.commit()
+    request = PrintRoomAttachmentReturnRequest(work_order_id=order.id, remark="请补传新版附件", file_category="FORMAL_REPORT")
+
+    def can_route():
+        return get_project_flow(order.project_id, db, third).can_route_legacy_print_return
+
+    assert not can_route()
+    with pytest.raises(HTTPException) as no_history:
+        return_print_attachment(request, db, third, {"THIRD_REVIEWER"})
+    assert no_history.value.status_code == 403
+    db.add(WorkflowLog(work_order_id=order.id, from_status="PRINTROOM_PROCESSING",
+                       to_status=order.current_status, operator_user_id=other.id, action_type="ROLLBACK_THIRD"))
+    db.commit()
+    assert can_route()
+    with pytest.raises(HTTPException) as wrong_assignee:
+        return_print_attachment(request, db, other, {"SECOND_REVIEWER"})
+    assert wrong_assignee.value.status_code == 403
+    order.current_handler_user_id = leader.id
+    db.commit()
+    assert not can_route()
+    with pytest.raises(HTTPException):
+        return_print_attachment(request, db, third, {"THIRD_REVIEWER"})
+    order.current_handler_user_id = third.id
+    db.commit()
+    return_print_attachment(request, db, third, {"THIRD_REVIEWER"})
+    assert (order.current_status, order.current_handler_user_id) == ("WAIT_OWNER_SIGNOFF_UPLOAD", leader.id)
+    assert not can_route()
+    latest = db.query(WorkflowLog).order_by(WorkflowLog.id.desc()).first()
+    assert latest.operator_user_id == third.id and latest.action_type == "PRINT_RETURN_OWNER_UPLOAD"
+
+
 def test_real_scenario_non_state_owned_project_moves_to_owner_signoff_upload() -> None:
     from app.api.v1.reviews import decide_review
 
@@ -473,3 +516,45 @@ def test_print_room_attachment_return_and_renewed_signoff(monkeypatch):
     rollback_to_third(PrintRoomRollbackRequest(work_order_id=order.id, remark="复核正文"), db, printer, set())
     assert order.current_status == "THIRD_REVIEWING"
     assert order.current_handler_user_id == third.id
+
+
+def test_chief_returns_report_attachment_to_owner_for_new_version(monkeypatch):
+    from io import BytesIO
+
+    import pytest
+    from fastapi import HTTPException, UploadFile
+
+    from app.api.v1.files import upload_file
+    from app.api.v1.signoff import (
+        EnterSignoffReviewRequest,
+        SignoffReturnUploadRequest,
+        enter_signoff_review,
+        return_signoff_to_owner_upload,
+    )
+    from app.models.workflow_log import WorkflowLog
+
+    db = _build_session()
+    leader, _, _, _, _, order = _seed_bundle(db, "非国有资产评估业务")
+    chief = _seed_user(db, "chief", "首席", [_seed_role(db, "CHIEF_APPRAISER_ZQ", "首席")])
+    order.current_status = "SIGNOFF_REVIEWING"
+    order.current_handler_user_id = order.chief_appraiser_user_id = chief.id
+    db.commit()
+
+    request = SignoffReturnUploadRequest(file_category="FORMAL_REPORT")
+    return_signoff_to_owner_upload(order.id, db, chief, set(), request)
+    assert order.current_status == "WAIT_OWNER_SIGNOFF_UPLOAD"
+    assert order.current_handler_user_id == leader.id
+    assert order.signoff_status == "REUPLOAD_FORMAL_REPORT"
+    assert "重新提交报告附件" in db.query(WorkflowLog).one().remark
+
+    submit = EnterSignoffReviewRequest(formal_report_count=1, signer_one="甲", signer_two="乙")
+    monkeypatch.setattr("app.api.v1.files.save_upload_file", lambda file: (file.filename, 3))
+    for category in ("FINAL_CONTRACT_SCAN", "FORMAL_REPORT"):
+        with pytest.raises(HTTPException) as pending:
+            enter_signoff_review(order.id, submit, db, leader, set())
+        assert pending.value.status_code == 409
+        upload = UploadFile(BytesIO(b"new"), filename=category)
+        upload_file(order.id, category, category, upload, db, leader, set(), None)
+    enter_signoff_review(order.id, submit, db, leader, set())
+    assert order.current_status == "SIGNOFF_REVIEWING"
+    assert order.current_handler_user_id == chief.id
