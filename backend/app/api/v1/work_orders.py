@@ -16,7 +16,7 @@ from app.schemas.work_order import (
 )
 from app.services.chief_appraiser_service import CHIEF_APPRAISER_ROLE_CODES
 from app.services.project_role_conflict_service import get_project_party_user_ids, validate_not_project_party, validate_signers_not_reviewers
-from app.workflows.states import WorkOrderStatus
+from app.workflows.states import RETURNED_INTERNAL_ROUNDS, WorkOrderStatus
 
 router = APIRouter(prefix="/work-orders", tags=["工单"])
 
@@ -70,6 +70,10 @@ STATUS_LABEL_MAP = {
 def _to_response(item: WorkOrder) -> WorkOrderResponse:
     data = WorkOrderResponse.model_validate(item, from_attributes=True).model_dump()
     data["current_status"] = STATUS_LABEL_MAP.get(item.current_status, item.current_status)
+    returned = RETURNED_INTERNAL_ROUNDS.get(item.current_status)
+    if returned:
+        data["returned_review_round"] = returned
+        data["returned_reviewer_user_id"] = getattr(item, f"{returned.lower()}_reviewer_id")
     return WorkOrderResponse(**data)
 
 

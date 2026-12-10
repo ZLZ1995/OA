@@ -2,6 +2,10 @@
 
 This file records the GitHub repository and PR workflow used by this local OA workspace so parallel Codex sessions can coordinate safely.
 
+## OA 系统更新
+
+系统更新统一通过 GitHub 分支和拉取请求交付，禁止直接在服务器修改或更新系统。仅用户指定的具体工单微调可按个案办理。
+
 ## Repository
 
 - Local workspace: `C:\Users\946355064\Desktop\OA-main`

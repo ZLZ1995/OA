@@ -74,7 +74,8 @@
 
     <el-form v-if="!isExternalAuditConfirmStage" label-width="120px">
       <el-form-item label="审核轮次">
-        <el-select v-model="reviewRound" style="width: 180px" :disabled="!canSubmitReview || isReviewLocked" @change="reloadRoundData">
+        <span v-if="returnedRound">{{ roundLabel(returnedRound) }}退回，待修改后重新送{{ roundLabel(returnedRound) }}</span>
+        <el-select v-else v-model="selectedRound" style="width: 180px" :disabled="!canSubmitReview || isReviewLocked" @change="reloadRoundData">
           <el-option label="一审" value="FIRST" />
           <el-option label="二审" value="SECOND" />
           <el-option label="三审" value="THIRD" />
@@ -225,7 +226,7 @@
       <el-form-item>
         <el-space wrap>
           <el-button v-if="!showReviewerChangePanel" type="primary" :disabled="!canSubmitReview || requiresManualUploadBeforeSubmit || isUploadingAnyReviewAsset" @click="onSubmit">
-            {{ isReplyFlow ? '提交审核意见回复' : '提交审核' }}
+            {{ returnedRound ? `重新提交${roundLabel(returnedRound)}` : '提交审核' }}
           </el-button>
           <el-button v-if="canRecallRouting" type="danger" plain @click="onRecallRouting">
             撤回转交
@@ -407,6 +408,7 @@ import { markHasExternalAudit, markNoExternalAudit, requestOwnerExternalAuditCon
 import ReviewUploadRequirementBox from '@/components/common/ReviewUploadRequirementBox.vue'
 import UploadProgressInline from '@/components/common/UploadProgressInline.vue'
 import type { UploadProgressState } from '@/types/upload'
+import { returnedReviewRound } from '@/utils/returnedReviewRound'
 import { prepareReviewCandidateSelection } from './reviewCandidateSelection'
 import { findNewUploadReceipt, isAmbiguousUploadError } from './uploadReceiptReconciliation'
 
@@ -445,7 +447,7 @@ interface ReviewRow {
 }
 
 const auth = useAuthStore()
-const reviewRound = ref<ReviewRound>('FIRST')
+const selectedRound = ref<ReviewRound>('FIRST')
 const reviewerUserId = ref<number>()
 const changeReviewerUserId = ref<number>()
 const replyFileMode = ref<'REUPLOAD' | 'REUSE'>('REUPLOAD')
@@ -485,7 +487,9 @@ const isReviewSubmitter = computed(() => {
   const roleName = props.flowInfo?.user_role_in_project
   return roleName === '项目负责人' || roleName === '项目组成员' || roleName === '创建人' || (roleName === '管理员' && props.flowInfo?.project.business_user_id === currentUserId.value) || isCurrentHandler.value
 })
-const isReplyFlow = computed(() => ['FIRST_REVIEW_REJECTED', 'SECOND_REVIEW_REJECTED', 'THIRD_REVIEW_REJECTED'].includes(statusCode.value))
+const returnedRound = computed(() => returnedReviewRound(statusCode.value))
+const isReplyFlow = computed(() => Boolean(returnedRound.value))
+const reviewRound = computed(() => returnedRound.value ?? selectedRound.value)
 const isLockedCarryForwardStage = computed(() => ['WAIT_SECOND_REVIEW_SUBMIT', 'WAIT_THIRD_REVIEW_SUBMIT', 'WAIT_EXTERNAL_SECOND_REVIEW_SUBMIT', 'WAIT_EXTERNAL_THIRD_REVIEW_SUBMIT'].includes(statusCode.value))
 const isReviewerSelectNextStage = computed(() => ['FIRST_APPROVED_WAIT_FIRST_SELECT_SECOND', 'SECOND_APPROVED_WAIT_SECOND_SELECT_THIRD', 'EXTERNAL_FIRST_APPROVED_WAIT_RECALL_OR_SECOND', 'EXTERNAL_SECOND_APPROVED_WAIT_RECALL_OR_THIRD'].includes(statusCode.value))
 const isLeaderSelectNextStage = computed(() => ['FIRST_APPROVED_WAIT_LEADER_SUBMIT_SECOND', 'SECOND_APPROVED_WAIT_LEADER_SUBMIT_THIRD', 'WAIT_EXTERNAL_SECOND_REVIEW_SUBMIT', 'WAIT_EXTERNAL_THIRD_REVIEW_SUBMIT'].includes(statusCode.value))
@@ -800,12 +804,12 @@ function isSubmitStatus(status: string) {
 
 function syncRoundWithStatus() {
   const status = statusCode.value
-  if (status.includes('EXTERNAL_THIRD')) reviewRound.value = 'EXTERNAL_THIRD'
-  else if (status.includes('EXTERNAL_SECOND')) reviewRound.value = 'EXTERNAL_SECOND'
-  else if (status.includes('EXTERNAL_FIRST')) reviewRound.value = 'EXTERNAL_FIRST'
-  else if (status.includes('SECOND')) reviewRound.value = 'SECOND'
-  else if (status.includes('THIRD')) reviewRound.value = 'THIRD'
-  else reviewRound.value = 'FIRST'
+  if (status.includes('EXTERNAL_THIRD')) selectedRound.value = 'EXTERNAL_THIRD'
+  else if (status.includes('EXTERNAL_SECOND')) selectedRound.value = 'EXTERNAL_SECOND'
+  else if (status.includes('EXTERNAL_FIRST')) selectedRound.value = 'EXTERNAL_FIRST'
+  else if (status.includes('SECOND')) selectedRound.value = 'SECOND'
+  else if (status.includes('THIRD')) selectedRound.value = 'THIRD'
+  else selectedRound.value = 'FIRST'
 }
 
 function reviewStage(round: ReviewRound) {

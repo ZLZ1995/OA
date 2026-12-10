@@ -110,6 +110,7 @@ def test_leader_submit_recovers_missing_inherited_package(source_round, target_r
     if mode == "source_missing":
         source.is_current = False
     if mode == "rejected":
+        setattr(order, f"{target_round.lower()}_reviewer_id", reviewer.id)
         order.current_status = f"{target_round}_REVIEW_REJECTED"
     if mode == "later_rejected":
         db.flush()
@@ -217,26 +218,30 @@ def test_submit_review_accepts_reviewer_with_round_role() -> None:
     assert result.review_round == "FIRST"
 
 
-def test_rejected_review_can_be_resubmitted_to_same_round() -> None:
+@pytest.mark.parametrize("returned", ["FIRST", "SECOND", "THIRD"])
+def test_rejected_review_can_be_resubmitted_to_same_round(returned) -> None:
     from app.api.v1.reviews import _submit_review_impl as submit_review
 
     db = _build_session()
     leader, reviewer, _, work_order = _seed_basic(db)
 
-    first_role = db.query(Role).filter(Role.code == "FIRST_REVIEWER").first()
-    assert first_role is not None
-    db.add(UserRole(user_id=reviewer.id, role_id=first_role.id))
-    work_order.current_status = "FIRST_REVIEW_REJECTED"
+    role = db.query(Role).filter_by(code=f"{returned}_REVIEWER").first()
+    if not role:
+        role = Role(code=f"{returned}_REVIEWER", name=returned, is_system_fixed=True)
+        db.add(role)
+        db.flush()
+    db.add(UserRole(user_id=reviewer.id, role_id=role.id))
+    work_order.current_status = f"{returned}_REVIEW_REJECTED"
     work_order.current_handler_user_id = leader.id
-    work_order.first_reviewer_id = reviewer.id
+    setattr(work_order, f"{returned.lower()}_reviewer_id", reviewer.id)
     db.commit()
-    _add_review_file(db, work_order, uploaded_by=leader.id, filename="report-v2.zip")
+    _add_review_file(db, work_order, round_name=returned, uploaded_by=leader.id, filename="report-v2.zip")
 
     result = submit_review(
         payload=ReviewSubmitRequest(
             work_order_id=work_order.id,
-            review_round="FIRST",
-            reviewer_user_id=reviewer.id,
+            review_round=returned,
+            reviewer_user_id=leader.id,
             comment="已回复意见",
         ),
         db=db,
@@ -246,7 +251,7 @@ def test_rejected_review_can_be_resubmitted_to_same_round() -> None:
 
     db.refresh(work_order)
     assert result.action == "SUBMIT"
-    assert work_order.current_status == "FIRST_REVIEWING"
+    assert work_order.current_status == f"{returned}_REVIEWING"
     assert work_order.current_handler_user_id == reviewer.id
 
 
@@ -1107,3 +1112,29 @@ def test_rejected_resubmit_requires_reply_file_or_comment() -> None:
 
     assert exc_info.value.status_code == 400
     assert "审核意见回复文件或送审备注" in str(exc_info.value.detail)
+
+
+@pytest.mark.parametrize("returned,wrong", [("FIRST", "THIRD"), ("SECOND", "FIRST"), ("THIRD", "FIRST")])
+@pytest.mark.parametrize("category", ["REPORT_ZIP", "REVIEW_REPLY"])
+def test_returned_round_rejects_wrong_upload_replace_and_submit(returned, wrong, category):
+    from app.api.v1.files import upload_file, replace_work_order_file
+    from app.api.v1.reviews import submit_review
+    from app.api.v1.work_orders import _to_response
+
+    db = _build_session()
+    leader, reviewer, _, order = _seed_basic(db)
+    order.current_status = f"{returned}_REVIEW_REJECTED"
+    setattr(order, f"{returned.lower()}_reviewer_id", reviewer.id)
+    previous = _add_review_file(db, order, category=category, round_name=wrong)
+    assert _to_response(order).returned_review_round == returned
+    assert _to_response(order).returned_reviewer_user_id == reviewer.id
+    with pytest.raises(HTTPException, match="原审核轮次"):
+        upload_file(order.id, category, previous.business_stage, None, db, leader)
+    with pytest.raises(HTTPException, match="原审核轮次"):
+        replace_work_order_file(previous.id, None, db, leader)
+    with pytest.raises(HTTPException, match="退回的审核轮次"):
+        submit_review(ReviewSubmitRequest(work_order_id=order.id, review_round=wrong,
+                                          reviewer_user_id=reviewer.id), db, leader)
+    assert previous.is_current
+    assert db.query(WorkOrderFile).filter_by(work_order_id=order.id).count() == 1
+    assert order.current_status == f"{returned}_REVIEW_REJECTED"

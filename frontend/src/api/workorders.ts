@@ -6,6 +6,8 @@ export interface WorkOrderItem {
   project_id: number
   title?: string
   current_status: string
+  returned_review_round?: 'FIRST' | 'SECOND' | 'THIRD' | null
+  returned_reviewer_user_id?: number | null
   contract_reviewer_id?: number | null
   signer_one?: string | null
   signer_two?: string | null

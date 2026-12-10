@@ -39,6 +39,8 @@ class WorkOrderUpdate(BaseModel):
 class WorkOrderResponse(WorkOrderBase):
     id: int
     current_status: str
+    returned_review_round: str | None = None
+    returned_reviewer_user_id: int | None = None
     current_handler_user_id: int | None
     initiator_user_id: int
     project_leader_id: int

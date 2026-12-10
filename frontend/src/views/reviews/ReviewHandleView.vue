@@ -13,25 +13,26 @@
         </el-select>
       </el-form-item>
       <el-form-item label="审核轮次">
-        <el-select v-model="form.review_round" style="width: 200px" @change="loadCandidates">
+        <span v-if="returnedRound">{{ returnedLabel }}退回，待修改后重新送{{ returnedLabel }}</span>
+        <el-select v-else v-model="form.review_round" style="width: 200px" @change="loadCandidates">
           <el-option label="一审" value="FIRST" />
           <el-option label="二审" value="SECOND" />
           <el-option label="三审" value="THIRD" />
         </el-select>
       </el-form-item>
-      <el-form-item label="审核老师">
+      <el-form-item v-if="!returnedRound" label="审核老师">
         <el-select v-model="form.reviewer_user_id" placeholder="选择审核老师" style="width: 320px">
           <el-option v-for="u in userOptions" :key="u.user_id" :label="`${u.real_name}(${u.username})`" :value="u.user_id" />
         </el-select>
       </el-form-item>
-      <el-form-item label="审核意见">
+      <el-form-item :label="returnedRound ? '送审备注' : '审核意见'">
         <el-input v-model="form.comment" type="textarea" :rows="4" placeholder="请输入审核意见" />
       </el-form-item>
     </el-form>
     <el-space>
-      <el-button type="primary" @click="onSubmit">提交到审核老师</el-button>
-      <el-button type="success" @click="onDecision('APPROVE')">通过</el-button>
-      <el-button type="danger" plain @click="onDecision('REJECT_RETURN')">退回</el-button>
+      <el-button type="primary" @click="onSubmit">{{ returnedRound ? '重新提交' + returnedLabel : '提交到审核老师' }}</el-button>
+      <el-button v-if="!returnedRound" type="success" @click="onDecision('APPROVE')">通过</el-button>
+      <el-button v-if="!returnedRound" type="danger" plain @click="onDecision('REJECT_RETURN')">退回</el-button>
     </el-space>
 
     <el-divider>审核记录</el-divider>
@@ -46,7 +47,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listWorkOrders, type WorkOrderItem } from '@/api/workorders'
 import { decideReview, listReviewCandidates, listReviews, submitReview, type ReviewCandidateItem, type ReviewRecordItem } from '@/api/reviews'
@@ -62,6 +63,10 @@ const form = reactive({
   reviewer_user_id: undefined as number | undefined,
   comment: ''
 })
+
+const selectedOrder = computed(() => workOrderOptions.value.find(order => order.id === form.work_order_id))
+const returnedRound = computed(() => selectedOrder.value?.returned_review_round)
+const returnedLabel = computed(() => returnedRound.value && ({ FIRST: '一审', SECOND: '二审', THIRD: '三审' })[returnedRound.value])
 
 async function loadOptions() {
   const workOrders = await listWorkOrders()
@@ -92,22 +97,25 @@ async function loadRecords() {
 }
 
 async function onWorkOrderChange() {
-  await Promise.all([loadRecords(), loadCandidates()])
+  form.reviewer_user_id = undefined
+  form.comment = ''
+  await Promise.all([loadRecords(), returnedRound.value ? undefined : loadCandidates()])
 }
 
 async function onSubmit() {
-  if (!form.work_order_id || !form.reviewer_user_id) {
+  const reviewerId = returnedRound.value ? selectedOrder.value?.returned_reviewer_user_id : form.reviewer_user_id
+  if (!form.work_order_id || !reviewerId) {
     ElMessage.warning('请选择工单和审核老师')
     return
   }
   await submitReview({
     work_order_id: form.work_order_id,
-    review_round: form.review_round,
-    reviewer_user_id: form.reviewer_user_id,
+    review_round: returnedRound.value ?? form.review_round,
+    reviewer_user_id: reviewerId,
     comment: form.comment || undefined
   })
   ElMessage.success('已提交审核')
-  await loadRecords()
+  await Promise.all([loadOptions(), loadRecords()])
 }
 
 async function onDecision(action: 'APPROVE' | 'REJECT_RETURN') {
@@ -122,7 +130,7 @@ async function onDecision(action: 'APPROVE' | 'REJECT_RETURN') {
     comment: form.comment || undefined
   })
   ElMessage.success(action === 'APPROVE' ? '已通过' : '已退回')
-  await loadRecords()
+  await Promise.all([loadOptions(), loadRecords()])
 }
 
 

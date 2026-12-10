@@ -31,7 +31,7 @@ from app.services.project_role_conflict_service import get_project_party_user_id
 from app.services.workflow_notification_service import send_workflow_notification
 from app.services.workflow_log_service import create_workflow_log
 from app.workflows.guards import filter_candidates, validate_reviewer_avoidance
-from app.workflows.states import WorkOrderStatus
+from app.workflows.states import RETURNED_INTERNAL_ROUNDS, WorkOrderStatus
 from app.workflows.transitions import can_transit
 
 router = APIRouter(prefix="/reviews", tags=["审核"])
@@ -676,6 +676,9 @@ def _submit_review_impl(
         raise HTTPException(status_code=404, detail="项目不存在")
     assert_project_can_submit_review(db, project)
 
+    returned = RETURNED_INTERNAL_ROUNDS.get(work_order.current_status)
+    if returned and payload.review_round != returned:
+        raise HTTPException(400, "当前工单须重新提交至退回的审核轮次")
     fixed_external_reviewer_id = _fixed_external_reviewer_id(work_order, payload.review_round)
     pending_change = None if fixed_external_reviewer_id else _latest_pending_reviewer_change(db, work_order.id, payload.review_round)
     target_reviewer_id = (
@@ -685,6 +688,14 @@ def _submit_review_impl(
         if pending_change
         else payload.reviewer_user_id
     )
+    if returned:
+        target_reviewer_id = getattr(work_order, ROUND_CURRENT_REVIEWER_ATTR[returned])
+        if not target_reviewer_id:
+            rejection = _latest_rejection_record(db, work_order.id, returned)
+            if rejection:
+                target_reviewer_id = rejection.reviewer_user_id
+        if not target_reviewer_id:
+            raise HTTPException(400, "缺少该轮审核老师，请先核对审核人")
     if not target_reviewer_id:
         raise HTTPException(status_code=400, detail="外部复核人员未配置，请先完成项目一二三级审核人员设置")
 
