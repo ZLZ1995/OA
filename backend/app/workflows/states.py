@@ -58,3 +58,10 @@ class WorkOrderStatus(str, Enum):
     ARCHIVE_REVIEWING = "ARCHIVE_REVIEWING"
     ARCHIVE_REJECTED = "ARCHIVE_REJECTED"
     ARCHIVED = "ARCHIVED"
+
+# Internal review returns are resubmitted to the same round.
+RETURNED_INTERNAL_ROUNDS = {
+    WorkOrderStatus.FIRST_REVIEW_REJECTED: "FIRST",
+    WorkOrderStatus.SECOND_REVIEW_REJECTED: "SECOND",
+    WorkOrderStatus.THIRD_REVIEW_REJECTED: "THIRD",
+}

@@ -22,7 +22,7 @@ from app.services.contract_revision import DELETED, PENDING_DELETE, contract_sta
 from app.services.contract_print_room_flow import get_contract_print_room_status
 from app.services.project_conflicts import upsert_conflict_snapshot_and_detect
 from app.storage.local_storage import save_upload_file
-from app.workflows.states import WorkOrderStatus
+from app.workflows.states import RETURNED_INTERNAL_ROUNDS, WorkOrderStatus
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -139,6 +139,16 @@ def _ensure_review_package_unlocked(work_order: WorkOrder, row: WorkOrderFile) -
     raise HTTPException(status_code=400, detail="报告资料包已在三审通过后锁定，请先撤回三审审核通过后再修改")
 
 
+REVIEW_RETURN_FILE_CATEGORIES = {"REPORT_ZIP", "REVIEW_REPLY", "EXTERNAL_AUDIT_REPLY"}
+
+
+def _ensure_return_file_stage(work_order: WorkOrder, category: str, stage: str) -> None:
+    returned = RETURNED_INTERNAL_ROUNDS.get(work_order.current_status)
+    if returned and category in REVIEW_RETURN_FILE_CATEGORIES and stage.startswith(REVIEW_STAGE_PREFIX):
+        if stage != f"REVIEW_{returned}":
+            raise HTTPException(400, "审核已退回，请刷新后在原审核轮次上传资料")
+
+
 def _ensure_upload_permission(
     db: Session,
     *,
@@ -220,9 +230,11 @@ def upload_file(
         raise HTTPException(status_code=404, detail="工单不存在")
 
     if file_category in {CONTRACT_DRAFT_FILE_CATEGORY, STAMPED_CONTRACT_SCAN_FILE_CATEGORY,
-                         FORMAL_REPORT_FILE_CATEGORY, FINAL_CONTRACT_SCAN_FILE_CATEGORY}:
+                         FORMAL_REPORT_FILE_CATEGORY, FINAL_CONTRACT_SCAN_FILE_CATEGORY} or file_category in REVIEW_RETURN_FILE_CATEGORIES:
         work_order = lock_work_order(db, work_order_id)
     _ensure_upload_permission(db, work_order=work_order, current_user=current_user, file_category=file_category)
+
+    _ensure_return_file_stage(work_order, file_category, business_stage)
 
     if file_category == STAMPED_CONTRACT_SCAN_FILE_CATEGORY:
         draft = _get_latest_file(db, work_order_id, file_category=CONTRACT_DRAFT_FILE_CATEGORY,
@@ -427,6 +439,10 @@ def replace_work_order_file(
     work_order = db.query(WorkOrder).filter(WorkOrder.id == row.work_order_id).first()
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
+
+    if row.file_category in REVIEW_RETURN_FILE_CATEGORIES:
+        work_order = lock_work_order(db, row.work_order_id)
+        _ensure_return_file_stage(work_order, row.file_category, row.business_stage)
 
     if row.file_category == CONTRACT_DRAFT_FILE_CATEGORY:
         _ensure_upload_permission(db, work_order=work_order, current_user=current_user, file_category=row.file_category)
