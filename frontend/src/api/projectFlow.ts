@@ -44,6 +44,7 @@ export interface ProjectFlowData {
   }
   current_work_order_id?: number
   report_round?: number
+  can_route_legacy_print_return?: boolean
   current_work_order_status?: string | null
   current_handler_user_id?: number | null
   current_handler_username?: string | null

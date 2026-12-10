@@ -1,12 +1,30 @@
 from fastapi import HTTPException
+from sqlalchemy.orm import Session
 
 from app.models.project import Project
 from app.models.user import User
 from app.models.work_order import WorkOrder
+from app.models.workflow_log import WorkflowLog
 from app.services.project_field_normalizer import (
     normalize_external_project_leader_name,
     normalize_project_source,
 )
+
+def can_route_legacy_print_return(db: Session, order: WorkOrder | None, user: User) -> bool:
+    if not (order and order.current_status == "THIRD_APPROVED_WAIT_PRINTROOM"
+            and user.id == order.current_handler_user_id == order.third_reviewer_id
+            and any(item.role.code == "THIRD_REVIEWER" for item in user.roles)):
+        return False
+
+    # Only the old two-step print-room rollback assigned this intermediate step to third review.
+    latest = (db.query(WorkflowLog).filter(
+        WorkflowLog.work_order_id == order.id,
+        WorkflowLog.from_status != WorkflowLog.to_status,
+    ).order_by(WorkflowLog.id.desc()).first())
+    return bool(latest and latest.action_type == "ROLLBACK_THIRD"
+                and latest.from_status == "PRINTROOM_PROCESSING"
+                and latest.to_status == order.current_status)
+
 
 PROJECT_SOURCE_LABELS = {
     "INTERNAL": "评估一部",
