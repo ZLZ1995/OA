@@ -38,6 +38,7 @@ from app.services.project_field_normalizer import (
 )
 from app.services.project_flow import (
     build_todo_action,
+    can_route_legacy_print_return,
     get_flow_steps,
     get_project_leader_display_name,
     get_project_source_display,
@@ -726,6 +727,7 @@ def get_project_flow(
     original_creator_id = original_transfer.source_user_id if original_transfer else project.business_user_id
     from app.services.operation_workpaper import uses_parallel
     return ProjectFlowResponse(
+        can_route_legacy_print_return=can_route_legacy_print_return(db, work_order, current_user),
         parallel_workpaper_enabled=uses_parallel(db, work_order) if work_order else False,
         project=ProjectFlowProject(
             id=project.id,

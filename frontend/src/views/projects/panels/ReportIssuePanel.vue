@@ -1,6 +1,6 @@
 <template>
   <el-alert
-    v-if="!canPrintRoom"
+    v-if="!canPrintRoom && !canReturn"
     type="info"
     :closable="false"
     title="当前账号仅可查看报告出具信息。"
@@ -95,7 +95,7 @@
             <el-input-number v-model="copyCount" :min="1" :disabled="!canPrintRoom" />
           </el-form-item>
           <el-form-item label="备注">
-            <el-input v-model="remark" type="textarea" :rows="3" placeholder="退回时请填写原因以及需要修改的内容" :disabled="!canPrintRoom" />
+            <el-input v-model="remark" type="textarea" :rows="3" placeholder="退回时请填写原因以及需要修改的内容" :disabled="!canPrintRoom && !canReturn" />
           </el-form-item>
           <el-form-item>
             <div class="issue-actions">
@@ -190,6 +190,7 @@ const isReportIssueStage = computed(() =>
 )
 const canHandlePrintRoom = computed(() => Boolean(
   isReportIssueStage.value &&
+  !props.flowInfo?.can_route_legacy_print_return &&
   (
     props.userRoles?.some(role => ['PRINT_ROOM', 'ADMIN', '文印室'].includes(role)) ||
     isAssignedPrintRoomHandler.value ||
@@ -201,7 +202,7 @@ const canPrintRoom = computed(() => Boolean(
   canHandlePrintRoom.value
 ))
 const returning = ref(false)
-const canReturn = computed(() =>
+const canReturn = computed(() => props.flowInfo?.can_route_legacy_print_return ||
   ['PRINTROOM_PROCESSING', 'THIRD_APPROVED_WAIT_PRINTROOM'].includes(props.flowInfo?.current_work_order_status || '') &&
   (props.userRoles?.includes('ADMIN') || (props.userRoles?.includes('PRINT_ROOM') && props.flowInfo?.print_room_handler_id === auth.user?.id))
 )
