@@ -219,7 +219,8 @@ def upload_file(
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
 
-    if file_category in {CONTRACT_DRAFT_FILE_CATEGORY, STAMPED_CONTRACT_SCAN_FILE_CATEGORY}:
+    if file_category in {CONTRACT_DRAFT_FILE_CATEGORY, STAMPED_CONTRACT_SCAN_FILE_CATEGORY,
+                         FORMAL_REPORT_FILE_CATEGORY, FINAL_CONTRACT_SCAN_FILE_CATEGORY}:
         work_order = lock_work_order(db, work_order_id)
     _ensure_upload_permission(db, work_order=work_order, current_user=current_user, file_category=file_category)
 
@@ -266,6 +267,11 @@ def upload_file(
         WorkOrderFile.file_category == file_category,
         WorkOrderFile.is_current.is_(True),
     ]
+    pending_print_revision = work_order.signoff_status in {
+        "REUPLOAD_FORMAL_REPORT", "REUPLOAD_FINAL_CONTRACT_SCAN", "PRINT_REUPLOAD_READY"
+    }
+    if pending_print_revision:
+        current_filter.append(WorkOrderFile.business_stage != "ARCHIVE")
     if file_category not in single_current_stage_categories:
         current_filter.append(WorkOrderFile.business_stage == business_stage)
 
@@ -305,7 +311,11 @@ def upload_file(
         project = db.query(Project).filter(Project.id == work_order.project_id).first()
         if project:
             upsert_conflict_snapshot_and_detect(db, project, work_order, row.uploaded_at)
-    if is_signoff_source_category(file_category):
+    if (work_order.current_status == WorkOrderStatus.WAIT_OWNER_SIGNOFF_UPLOAD.value
+            and file_category in {FORMAL_REPORT_FILE_CATEGORY, FINAL_CONTRACT_SCAN_FILE_CATEGORY}
+            and business_stage == file_category and work_order.signoff_status == "REUPLOAD_" + file_category):
+        work_order.signoff_status = "PRINT_REUPLOAD_READY"
+    if is_signoff_source_category(file_category) and not pending_print_revision:
         db.flush()
         refresh_archive_synced_file_by_source(db, row)
 

@@ -48,6 +48,7 @@
             </div>
           </div>
 
+          <el-alert v-if="pendingFileLabel" type="warning" :closable="false" :title="'文印室要求补传' + pendingFileLabel + '，上传新版后可重新签发。'" />
           <el-form label-width="120px">
             <el-form-item label="报告附件">
               <el-upload :auto-upload="false" :on-change="onFormalReportSelected" :show-file-list="false" :disabled="isUploading">
@@ -85,7 +86,7 @@
             </el-form-item>
 
             <el-form-item>
-              <el-button type="success" :disabled="!formalReportFiles.length || !contractFiles.length || isUploading" @click="onEnterSignoff">
+              <el-button type="success" :disabled="!!pendingFileLabel || !formalReportFiles.length || !contractFiles.length || isUploading" @click="onEnterSignoff">
                 提交进入签发审核
               </el-button>
             </el-form-item>
@@ -270,6 +271,11 @@ const canHandleProjectSignoffByRole = computed(() => {
     (undertakingUnit === '中立国际' && props.userRoles.includes('CHIEF_APPRAISER_ZLGJ'))
   )
 })
+const pendingFileLabel = computed(() => {
+  if (props.flowInfo?.signoff_status === 'REUPLOAD_FORMAL_REPORT') return '报告附件'
+  if (props.flowInfo?.signoff_status === 'REUPLOAD_FINAL_CONTRACT_SCAN') return '合同扫描件'
+  return ''
+})
 const canOwnerUpload = computed(() =>
   props.flowInfo?.current_work_order_status === 'WAIT_OWNER_SIGNOFF_UPLOAD' &&
   ['项目负责人', '项目组成员', '创建人'].includes(props.flowInfo?.user_role_in_project || '')
@@ -380,6 +386,7 @@ async function onFormalReportSelected(file: UploadFile) {
   })
   ElMessage.success('报告附件已上传')
   await loadFiles()
+  if (pendingFileLabel.value) emit('changed')
 }
 
 async function onFinalContractSelected(file: UploadFile) {
@@ -395,6 +402,7 @@ async function onFinalContractSelected(file: UploadFile) {
   })
   ElMessage.success('合同扫描件已上传')
   await loadFiles()
+  if (pendingFileLabel.value) emit('changed')
 }
 
 async function onEnterSignoff() {

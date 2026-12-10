@@ -7,6 +7,8 @@ export function workflowPanel(status: string): string {
 }
 
 export function entryPanel(panel: string, status: string): string {
+  if (panel === 'issue' && ['WAIT_OWNER_SIGNOFF_UPLOAD', 'SIGNOFF_REVIEWING'].includes(status)) return 'signoff'
+  if (panel === 'issue' && status === 'THIRD_REVIEWING') return 'review'
   // A stale external-review todo link must not reopen a completed step.
   if (['externalAuditConfirm', 'externalReview'].includes(panel) &&
       ['WAIT_OWNER_SIGNOFF_UPLOAD', 'SIGNOFF_REVIEWING', 'WAIT_PARALLEL_WORKPAPER'].includes(status)) return workflowPanel(status)

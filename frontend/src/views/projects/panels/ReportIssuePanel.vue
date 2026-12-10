@@ -95,15 +95,19 @@
             <el-input-number v-model="copyCount" :min="1" :disabled="!canPrintRoom" />
           </el-form-item>
           <el-form-item label="备注">
-            <el-input v-model="remark" type="textarea" :rows="3" :disabled="!canPrintRoom" />
+            <el-input v-model="remark" type="textarea" :rows="3" placeholder="退回时请填写原因以及需要修改的内容" :disabled="!canPrintRoom" />
           </el-form-item>
           <el-form-item>
             <div class="issue-actions">
               <el-button type="primary" :disabled="!canPrintRoom" @click="issueContract">保存正式合同编号</el-button>
               <el-button type="success" :disabled="!canPrintRoom || reportScanFiles.length === 0 || isUploading" @click="issueReport">登记纸质报告出具</el-button>
               <el-button v-if="canProjectMailingStart" type="primary" plain @click="goMailing">邮寄报告</el-button>
-              <el-button type="warning" :disabled="!canPrintRoom" @click="rollback">撤回至三审</el-button>
-              <el-button type="danger" plain :disabled="!canPrintRoom" @click="contractError">合同错误</el-button>
+              <template v-if="canReturn">
+                <el-button type="warning" plain :disabled="returning || isUploading" @click="returnWork('FORMAL_REPORT')">退回负责人补传报告附件</el-button>
+                <el-button type="warning" plain :disabled="returning || isUploading" @click="returnWork('FINAL_CONTRACT_SCAN')">退回负责人补传合同扫描件</el-button>
+                <el-button type="warning" :disabled="returning || isUploading" @click="returnWork('THIRD')">退回三审处理正文</el-button>
+              </template>
+              <el-button type="danger" plain :disabled="!canPrintRoom" @click="contractError">合同正文退回重审</el-button>
               <el-button v-if="canReportErrorBack" type="danger" plain @click="reportErrorBack">报告有误返回文印室</el-button>
             </div>
           </el-form-item>
@@ -129,7 +133,7 @@
 import { computed, onMounted, ref, watch, type ComponentPublicInstance } from 'vue'
 import { ElMessage, type UploadFile } from 'element-plus'
 import UploadProgressInline from '@/components/common/UploadProgressInline.vue'
-import { getPrintRoomInfo, issueOfficialContract, issuePaperReport, markContractError, reportError, rollbackThird } from '@/api/printRoom'
+import { getPrintRoomInfo, issueOfficialContract, issuePaperReport, markContractError, reportError, rollbackThird, returnOwnerUpload, type ReturnFileCategory } from '@/api/printRoom'
 import { downloadWorkOrderFile, listWorkOrderFiles, replaceWorkOrderFile, uploadWorkOrderFile, type WorkOrderFileItem } from '@/api/files'
 import type { ProjectFlowData } from '@/api/projectFlow'
 import { startReportMailing } from '@/api/reportMailing'
@@ -196,6 +200,11 @@ const canReplaceReportScan = computed(() => canHandlePrintRoom.value)
 const canPrintRoom = computed(() => Boolean(
   canHandlePrintRoom.value
 ))
+const returning = ref(false)
+const canReturn = computed(() =>
+  ['PRINTROOM_PROCESSING', 'THIRD_APPROVED_WAIT_PRINTROOM'].includes(props.flowInfo?.current_work_order_status || '') &&
+  (props.userRoles?.includes('ADMIN') || (props.userRoles?.includes('PRINT_ROOM') && props.flowInfo?.print_room_handler_id === auth.user?.id))
+)
 const canReportErrorBack = computed(() => Boolean(
   props.userRoles?.some(role => ['PROJECT_LEADER', 'PROJECT_MEMBER', 'ADMIN'].includes(role)) &&
   !isPrintRoomRole.value &&
@@ -328,14 +337,26 @@ async function onReplaceInput(row: WorkOrderFileItem, event: Event) {
   await loadFiles()
 }
 
-async function rollback() {
-  if (!props.workOrderId) return
+async function returnWork(target: ReturnFileCategory | 'THIRD') {
+  if (!props.workOrderId || returning.value) return
+  const reason = remark.value.trim()
+  if (!reason) {
+    ElMessage.warning('请先在备注中填写退回原因')
+    return
+  }
+  returning.value = true
   try {
-    await rollbackThird({ work_order_id: props.workOrderId, remark: remark.value || undefined })
-    ElMessage.success('已撤回至三审')
+    const payload = { work_order_id: props.workOrderId, remark: reason }
+    const result = target === 'THIRD'
+      ? await rollbackThird(payload)
+      : await returnOwnerUpload({ ...payload, file_category: target })
+    ElMessage.success(result.message)
     emit('changed')
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.detail || '撤回至三审失败')
+    ElMessage.error(error?.response?.data?.detail || '退回失败')
+    if (error?.response?.status === 409) emit('changed')
+  } finally {
+    returning.value = false
   }
 }
 

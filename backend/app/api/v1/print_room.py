@@ -24,6 +24,7 @@ from app.schemas.print_room import (
     PrintRoomInfoResponse,
     PrintRoomRecordResponse,
     PrintRoomRollbackRequest,
+    PrintRoomAttachmentReturnRequest,
     TransferPrintRoomRequest,
 )
 from app.services.contract_print_room_flow import (
@@ -374,7 +375,7 @@ def transfer_to_print_room(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles("THIRD_REVIEWER", "ADMIN")),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == payload.work_order_id).first()
+    work_order = lock_work_order(db, payload.work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
     if work_order.third_reviewer_id != current_user.id and not any(item.role.code == "ADMIN" for item in current_user.roles):
@@ -432,41 +433,52 @@ def rollback_to_third(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles("PRINT_ROOM", "ADMIN")),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == payload.work_order_id).first()
-    if not work_order:
-        raise HTTPException(status_code=404, detail="工单不存在")
-    from_status = WorkOrderStatus(work_order.current_status)
-    to_status = WorkOrderStatus.THIRD_APPROVED_WAIT_PRINTROOM
-    if from_status == WorkOrderStatus.THIRD_APPROVED_WAIT_PRINTROOM:
-        to_status = WorkOrderStatus.THIRD_REVIEWING
-    elif from_status != WorkOrderStatus.PRINTROOM_PROCESSING:
-        raise HTTPException(status_code=400, detail="当前状态不可撤回至三审")
-    if not can_transit(from_status, to_status):
-        raise HTTPException(status_code=400, detail="非法状态迁移")
-    work_order.current_status = to_status.value
-    work_order.current_handler_user_id = work_order.third_reviewer_id
-    create_workflow_log(
-        db,
-        work_order_id=work_order.id,
-        from_status=from_status.value,
-        to_status=to_status.value,
-        action_type="ROLLBACK_THIRD",
-        operator_user_id=current_user.id,
-        remark=payload.remark,
-    )
-    project = db.query(Project).filter(Project.id == work_order.project_id).first()
-    if project and work_order.third_reviewer_id:
-        send_workflow_notification(
-            db,
-            project=project,
-            work_order=work_order,
-            sender_user=current_user,
-            receiver_user_id=work_order.third_reviewer_id,
-            action_name="ROLLBACK_THIRD",
-            comment=payload.remark,
-        )
+    return _return_print_work(db, current_user, payload, WorkOrderStatus.THIRD_REVIEWING,
+                              "RETURNED_TO_THIRD", "ROLLBACK_THIRD", "已退回三审处理")
+
+
+@router.post("/return-owner-upload")
+def return_print_attachment(
+    payload: PrintRoomAttachmentReturnRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _: set[str] = Depends(require_roles("PRINT_ROOM", "ADMIN")),
+) -> dict[str, str]:
+    label = "报告附件" if payload.file_category == "FORMAL_REPORT" else "合同扫描件"
+    return _return_print_work(db, current_user, payload, WorkOrderStatus.WAIT_OWNER_SIGNOFF_UPLOAD,
+                              "REUPLOAD_" + payload.file_category, "PRINT_RETURN_OWNER_UPLOAD",
+                              f"已退回项目负责人补传{label}")
+
+
+def _return_print_work(db, current_user, payload, destination, signoff_status, action, message):
+    order = lock_work_order(db, payload.work_order_id)
+    if not order:
+        raise HTTPException(404, "工单不存在")
+    _ensure_print_room_handler(order, current_user)
+    source = WorkOrderStatus(order.current_status)
+    if source not in {WorkOrderStatus.PRINTROOM_PROCESSING, WorkOrderStatus.THIRD_APPROVED_WAIT_PRINTROOM}:
+        raise HTTPException(409, "工单已流转，请刷新查看当前办理环节")
+    if not can_transit(source, destination):
+        raise HTTPException(400, "非法状态迁移")
+    reason = (payload.remark or "").strip()
+    if not reason:
+        raise HTTPException(400, "请填写退回原因")
+    receiver = order.third_reviewer_id if destination == WorkOrderStatus.THIRD_REVIEWING else order.project_leader_id
+    if not receiver:
+        raise HTTPException(409, "工单缺少目标办理人")
+    order.current_status = destination.value
+    order.current_handler_user_id = receiver
+    order.print_room_handler_id = None
+    order.signoff_status = signoff_status
+    detail = f"{message}。原因：{reason}"
+    create_workflow_log(db, work_order_id=order.id, from_status=source.value,
+                        to_status=destination.value, action_type=action,
+                        operator_user_id=current_user.id, remark=detail)
+    project = db.query(Project).filter(Project.id == order.project_id).one()
+    send_workflow_notification(db, project=project, work_order=order, sender_user=current_user,
+                               receiver_user_id=receiver, action_name=action, comment=detail)
     db.commit()
-    return {"message": "已撤回至三审"}
+    return {"message": message}
 
 
 @router.post("/contract-error")
@@ -476,7 +488,7 @@ def mark_contract_error(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles("PRINT_ROOM", "ADMIN")),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == payload.work_order_id).first()
+    work_order = lock_work_order(db, payload.work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
     from_status = WorkOrderStatus(work_order.current_status)
@@ -518,7 +530,7 @@ def report_error_to_print_room(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles("PROJECT_LEADER", "PROJECT_MEMBER", "ADMIN")),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == payload.work_order_id).first()
+    work_order = lock_work_order(db, payload.work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
     if not any(item.role.code == "ADMIN" for item in current_user.roles):
@@ -560,7 +572,7 @@ def issue_official_contract(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles("PRINT_ROOM", "ADMIN")),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == payload.work_order_id).first()
+    work_order = lock_work_order(db, payload.work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
 
@@ -602,7 +614,7 @@ def issue_paper_report(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles("PRINT_ROOM", "ADMIN")),
 ) -> PrintRoomRecordResponse:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == payload.work_order_id).first()
+    work_order = lock_work_order(db, payload.work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
 

@@ -85,6 +85,13 @@ export async function transferPrintRoom(payload: { work_order_id: number; handle
   return data as { message: string }
 }
 
+export type ReturnFileCategory = 'FORMAL_REPORT' | 'FINAL_CONTRACT_SCAN'
+
+export async function returnOwnerUpload(payload: { work_order_id: number; remark: string; file_category: ReturnFileCategory }) {
+  const { data } = await http.post('/print-room/return-owner-upload', payload)
+  return data as { message: string }
+}
+
 export async function rollbackThird(payload: { work_order_id: number; remark?: string }) {
   const { data } = await http.post('/print-room/rollback-third', payload)
   return data as { message: string }

@@ -249,13 +249,18 @@ def enter_signoff_review(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles("PROJECT_LEADER", "PROJECT_MEMBER", "ADMIN")),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == work_order_id).first()
+    from app.services.contract_revision import lock_work_order
+    work_order = lock_work_order(db, work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
     if not any(item.role.code == "ADMIN" for item in current_user.roles) and not _is_project_party(db, work_order, current_user):
         raise HTTPException(status_code=403, detail="仅项目负责人或项目组成员可操作")
     if work_order.current_status != WorkOrderStatus.WAIT_OWNER_SIGNOFF_UPLOAD.value:
         raise HTTPException(status_code=400, detail="当前状态不可进入签发审核")
+
+    if work_order.signoff_status in {"REUPLOAD_FORMAL_REPORT", "REUPLOAD_FINAL_CONTRACT_SCAN"}:
+        label = "报告附件" if work_order.signoff_status == "REUPLOAD_FORMAL_REPORT" else "合同扫描件"
+        raise HTTPException(409, f"请先上传文印室要求补传的{label}，再提交签发")
 
     assert_signoff_ready(db, work_order)
 
