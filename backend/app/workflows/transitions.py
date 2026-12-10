@@ -150,13 +150,15 @@ ALLOWED_TRANSITIONS: dict[WorkOrderStatus, set[WorkOrderStatus]] = {
         WorkOrderStatus.PRINTROOM_PROCESSING,
     },
     WorkOrderStatus.THIRD_APPROVED_WAIT_PRINTROOM: {
+        WorkOrderStatus.WAIT_OWNER_SIGNOFF_UPLOAD,
         WorkOrderStatus.THIRD_REVIEWING,
         WorkOrderStatus.WAIT_CONTRACT_UPLOAD,
         WorkOrderStatus.WAIT_CONTRACT_REVIEW_SUBMIT,
         WorkOrderStatus.PRINTROOM_PROCESSING,
     },
     WorkOrderStatus.PRINTROOM_PROCESSING: {
-        WorkOrderStatus.THIRD_APPROVED_WAIT_PRINTROOM,
+        WorkOrderStatus.WAIT_OWNER_SIGNOFF_UPLOAD,
+        WorkOrderStatus.THIRD_REVIEWING,
         WorkOrderStatus.WAIT_CONTRACT_UPLOAD,
         WorkOrderStatus.WAIT_CONTRACT_REVIEW_SUBMIT,
         WorkOrderStatus.PAPER_REPORT_ISSUED,

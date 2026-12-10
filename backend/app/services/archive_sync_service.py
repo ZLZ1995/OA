@@ -21,6 +21,7 @@ def get_latest_signoff_source_files(db: Session, work_order_id: int) -> list[Wor
                 WorkOrderFile.work_order_id == work_order_id,
                 WorkOrderFile.file_category == category,
                 WorkOrderFile.is_current.is_(True),
+                WorkOrderFile.business_stage != ARCHIVE_STAGE,
             )
             .order_by(WorkOrderFile.version_no.desc())
             .first()

@@ -177,6 +177,10 @@ const roleFlowNodes = computed(() => {
   const canSeeAll = ['管理员', '项目负责人', '项目组成员', '创建人'].includes(roleName)
 
   if (canSeeAll) return availableNodes.value
+  if (roles.includes('PRINT_ROOM') && auth.user?.id === flow.value?.print_room_handler_id &&
+      ['PRINTROOM_PROCESSING', 'THIRD_APPROVED_WAIT_PRINTROOM'].includes(currentStatus)) {
+    return availableNodes.value.filter(node => ['issue', 'mailing'].includes(node.key))
+  }
   if (
     roleName === '合同审核人' ||
     (roles.includes('CONTRACT_REVIEWER') && ['WAIT_CONTRACT_REVIEW_SUBMIT', 'CONTRACT_REVIEWING', 'CONTRACT_REJECTED'].includes(currentStatus))

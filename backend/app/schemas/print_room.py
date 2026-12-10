@@ -1,5 +1,7 @@
 from datetime import datetime
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -62,6 +64,10 @@ class ContractPrintRoomInfoResponse(BaseModel):
 class PrintRoomRollbackRequest(BaseModel):
     work_order_id: int
     remark: str | None = None
+
+
+class PrintRoomAttachmentReturnRequest(PrintRoomRollbackRequest):
+    file_category: Literal["FORMAL_REPORT", "FINAL_CONTRACT_SCAN"]
 
 
 class TransferPrintRoomRequest(BaseModel):

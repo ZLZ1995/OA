@@ -428,3 +428,48 @@ def test_signoff_rejects_cross_unit_chief_approval() -> None:
         assert False, "expected cross-unit chief approval to be rejected"
     except HTTPException as exc:
         assert exc.status_code == 403
+
+
+def test_print_room_attachment_return_and_renewed_signoff(monkeypatch):
+    import pytest
+    from fastapi import HTTPException, UploadFile
+    from io import BytesIO
+    from app.api.v1.files import upload_file
+    from app.api.v1.print_room import return_print_attachment, rollback_to_third
+    from app.api.v1.signoff import EnterSignoffReviewRequest, SignoffApproveRequest, enter_signoff_review, approve_signoff
+    from app.schemas.print_room import PrintRoomAttachmentReturnRequest, PrintRoomRollbackRequest
+    from app.models.workflow_log import WorkflowLog
+
+    db = _build_session()
+    leader, _, _, _, third, order = _seed_bundle(db, "非国有资产评估业务")
+    printer = _seed_user(db, "printer", "文印", [_seed_role(db, "PRINT_ROOM", "文印室")])
+    chief = _seed_user(db, "chief", "首席", [_seed_role(db, "CHIEF_APPRAISER_ZQ", "首席")])
+    order.current_status = "THIRD_APPROVED_WAIT_PRINTROOM"
+    order.signoff_status = "APPROVED"
+    order.print_room_handler_id = printer.id
+    db.commit()
+    request = PrintRoomAttachmentReturnRequest(work_order_id=order.id, remark="请补齐附表", file_category="FORMAL_REPORT")
+    with pytest.raises(HTTPException) as denied:
+        return_print_attachment(request, db, third, set())
+    assert denied.value.status_code == 403
+    return_print_attachment(request, db, printer, set())
+    assert order.current_handler_user_id == leader.id
+    assert order.current_status == "WAIT_OWNER_SIGNOFF_UPLOAD"
+    assert "请补齐附表" in db.query(WorkflowLog).one().remark
+    with pytest.raises(HTTPException):
+        return_print_attachment(request, db, printer, set())
+    submit = EnterSignoffReviewRequest(formal_report_count=1, signer_one="甲", signer_two="乙")
+    monkeypatch.setattr("app.api.v1.files.save_upload_file", lambda file: (file.filename, 3))
+    for category in ["FINAL_CONTRACT_SCAN", "FORMAL_REPORT"]:
+        with pytest.raises(HTTPException) as pending:
+            enter_signoff_review(order.id, submit, db, leader, set())
+        assert pending.value.status_code == 409
+        upload_file(order.id, category, category, UploadFile(BytesIO(b"new"), filename=category), db, leader, set(), None)
+    enter_signoff_review(order.id, submit, db, leader, set())
+    approve_signoff(order.id, SignoffApproveRequest(print_room_handler_id=printer.id), db, chief, set())
+    assert order.current_status == "PRINTROOM_PROCESSING"
+    archive = db.query(WorkOrderFile).filter_by(file_category="FORMAL_REPORT", business_stage="ARCHIVE").one()
+    assert archive.source_file_id == db.query(WorkOrderFile).filter_by(business_stage="FORMAL_REPORT").one().id
+    rollback_to_third(PrintRoomRollbackRequest(work_order_id=order.id, remark="复核正文"), db, printer, set())
+    assert order.current_status == "THIRD_REVIEWING"
+    assert order.current_handler_user_id == third.id

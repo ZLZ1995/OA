@@ -312,7 +312,7 @@ def _get_workbench(db: Session, current_user: User, project_ids: list[int] | Non
         )
         is_report_print_room_assignee = (
             ("PRINT_ROOM" in role_codes or "ADMIN" in role_codes)
-            and work_order.current_status == "PRINTROOM_PROCESSING"
+            and work_order.current_status in {"PRINTROOM_PROCESSING", "THIRD_APPROVED_WAIT_PRINTROOM"}
             and work_order.print_room_handler_id == current_user.id
         )
         is_mailing_print_room_assignee = (
