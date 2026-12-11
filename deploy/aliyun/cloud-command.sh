@@ -38,7 +38,37 @@ assert len(assets) == 1 and re.fullmatch("sha256:[0-9a-f]{64}", assets[0]["diges
 print(assets[0]["digest"].split(":")[1])
 PY
 )
-get "https://github.com/ZLZ1995/OA/releases/download/$tag/oa.tgz" > oa.tgz
+python3 - <<'DOWNLOAD'
+import concurrent.futures
+import json
+from pathlib import Path
+import shutil
+import subprocess
+
+asset = next(a for a in json.loads(Path("release.json").read_text())["assets"] if a["name"] == "oa.tgz")
+asset_url = f"https://api.github.com/repos/ZLZ1995/OA/releases/assets/{int(asset['id'])}"
+total = int(asset["size"])
+chunk_size = 512 * 1024
+
+def download(start):
+    end = min(start + chunk_size, total) - 1
+    part = Path(f"part-{start}")
+    subprocess.run([
+        "curl", "-fsSL", "--retry", "3", "--connect-timeout", "20", "--max-time", "240",
+        "--header", "Accept: application/octet-stream", "--range", f"{start}-{end}",
+        "--output", str(part), f"{asset_url}?part={start}",
+    ], check=True)
+    if part.stat().st_size != end - start + 1:
+        raise ValueError(f"Unexpected byte count in range {start}-{end}")
+    return part
+
+with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool, open("oa.tgz", "wb") as bundle:
+    for part in pool.map(download, range(0, total, chunk_size)):
+        with part.open("rb") as stream:
+            shutil.copyfileobj(stream, bundle)
+        part.unlink()
+print(f"Downloaded {total} bytes", flush=True)
+DOWNLOAD
 echo "$digest  oa.tgz" | sha256sum -c -
 tar -xzf oa.tgz
 read -r previous < expected-live.txt
