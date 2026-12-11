@@ -20,6 +20,7 @@ from app.api.v1.project_delete_requests import router as project_delete_requests
 from app.api.v1.project_conflicts import router as project_conflicts_router
 from app.api.v1.project_handovers import router as project_handovers_router
 from app.api.v1.projects import router as projects_router
+from app.api.v1.report_revisions import router as report_revisions_router
 from app.api.v1.report_versions import router as report_versions_router
 from app.api.v1.reminders import router as reminders_router
 from app.api.v1.reviews import router as reviews_router
@@ -48,6 +49,7 @@ api_router.include_router(project_conflicts_router)
 api_router.include_router(project_handovers_router)
 api_router.include_router(work_orders_router, dependencies=[Depends(require_ready_assignments)])
 api_router.include_router(report_versions_router)
+api_router.include_router(report_revisions_router, dependencies=[Depends(require_ready_assignments)])
 api_router.include_router(files_router)
 api_router.include_router(contract_reviews_router, dependencies=[Depends(require_ready_assignments)])
 api_router.include_router(reviews_router, dependencies=[Depends(require_ready_assignments)])

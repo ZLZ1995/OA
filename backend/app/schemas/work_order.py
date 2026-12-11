@@ -37,6 +37,7 @@ class WorkOrderUpdate(BaseModel):
 
 
 class WorkOrderResponse(WorkOrderBase):
+    report_round: int = 0
     id: int
     current_status: str
     current_handler_user_id: int | None

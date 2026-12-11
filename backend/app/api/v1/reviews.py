@@ -8,6 +8,7 @@ from app.api.deps import get_current_user, require_roles
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.project import Project
+from app.services.report_revisions import in_current_round
 from app.models.review_record import ReviewRecord
 from app.models.role import Role
 from app.models.user import User
@@ -251,7 +252,7 @@ def _latest_submit_record(db: Session, work_order_id: int, review_round: str) ->
     return (
         db.query(ReviewRecord)
         .filter(
-            ReviewRecord.work_order_id == work_order_id,
+            ReviewRecord.work_order_id == work_order_id, in_current_round(ReviewRecord, work_order_id),
             ReviewRecord.review_round == review_round,
             ReviewRecord.action == "SUBMIT",
         )
@@ -264,7 +265,7 @@ def _latest_round_files(db: Session, work_order_id: int, review_round: str, file
     return (
         db.query(WorkOrderFile)
         .filter(
-            WorkOrderFile.work_order_id == work_order_id,
+            WorkOrderFile.work_order_id == work_order_id, in_current_round(WorkOrderFile, work_order_id),
             WorkOrderFile.business_stage == f"REVIEW_{review_round}",
             WorkOrderFile.file_category == file_category,
             WorkOrderFile.is_current.is_(True),
@@ -278,7 +279,7 @@ def _has_current_round_file(db: Session, work_order_id: int, review_round: str, 
     return (
         db.query(WorkOrderFile.id)
         .filter(
-            WorkOrderFile.work_order_id == work_order_id,
+            WorkOrderFile.work_order_id == work_order_id, in_current_round(WorkOrderFile, work_order_id),
             WorkOrderFile.business_stage == f"REVIEW_{review_round}",
             WorkOrderFile.file_category == file_category,
             WorkOrderFile.is_current.is_(True),
@@ -298,7 +299,7 @@ def _has_round_file_after(
     return (
         db.query(WorkOrderFile.id)
         .filter(
-            WorkOrderFile.work_order_id == work_order_id,
+            WorkOrderFile.work_order_id == work_order_id, in_current_round(WorkOrderFile, work_order_id),
             WorkOrderFile.business_stage == f"REVIEW_{review_round}",
             WorkOrderFile.file_category.in_(file_categories),
             WorkOrderFile.uploaded_at > after_time,
@@ -312,7 +313,7 @@ def _latest_rejection_record(db: Session, work_order_id: int, review_round: str)
     return (
         db.query(ReviewRecord)
         .filter(
-            ReviewRecord.work_order_id == work_order_id,
+            ReviewRecord.work_order_id == work_order_id, in_current_round(ReviewRecord, work_order_id),
             ReviewRecord.review_round == review_round,
             ReviewRecord.action == "REJECT_RETURN",
         )
@@ -346,7 +347,7 @@ def _clone_files_to_round(
         existing_latest = (
             db.query(WorkOrderFile)
             .filter(
-                WorkOrderFile.work_order_id == work_order_id,
+                WorkOrderFile.work_order_id == work_order_id, in_current_round(WorkOrderFile, work_order_id),
                 WorkOrderFile.business_stage == stage_to,
                 WorkOrderFile.file_category == file_category,
             )
@@ -355,7 +356,7 @@ def _clone_files_to_round(
         )
         next_version = 1 if not existing_latest else existing_latest.version_no + 1
         db.query(WorkOrderFile).filter(
-            WorkOrderFile.work_order_id == work_order_id,
+            WorkOrderFile.work_order_id == work_order_id, in_current_round(WorkOrderFile, work_order_id),
             WorkOrderFile.business_stage == stage_to,
             WorkOrderFile.file_category == file_category,
             WorkOrderFile.is_current.is_(True),
@@ -387,7 +388,7 @@ def _carry_approved_package_if_missing(
         return None
     decision = (
         db.query(ReviewRecord)
-        .filter(ReviewRecord.work_order_id == work_order.id,
+        .filter(ReviewRecord.work_order_id == work_order.id, in_current_round(ReviewRecord, work_order.id),
                 ReviewRecord.review_round == source_round,
                 ReviewRecord.action.in_(["APPROVE", "REJECT_RETURN"]))
         .order_by(ReviewRecord.acted_at.desc(), ReviewRecord.id.desc())
@@ -412,7 +413,7 @@ def _latest_report_file_owner_is_project_party(db: Session, work_order: WorkOrde
     latest_report = (
         db.query(WorkOrderFile)
         .filter(
-            WorkOrderFile.work_order_id == work_order.id,
+            WorkOrderFile.work_order_id == work_order.id, in_current_round(WorkOrderFile, work_order.id),
             WorkOrderFile.business_stage == f"REVIEW_{review_round}",
             WorkOrderFile.file_category == "REPORT_ZIP",
         )
@@ -548,7 +549,7 @@ def _latest_pending_reviewer_change(db: Session, work_order_id: int, review_roun
     latest_submit = (
         db.query(ReviewRecord)
         .filter(
-            ReviewRecord.work_order_id == work_order_id,
+            ReviewRecord.work_order_id == work_order_id, in_current_round(ReviewRecord, work_order_id),
             ReviewRecord.review_round == review_round,
             ReviewRecord.action == "SUBMIT",
         )
@@ -559,7 +560,7 @@ def _latest_pending_reviewer_change(db: Session, work_order_id: int, review_roun
     return (
         db.query(ReviewRecord)
         .filter(
-            ReviewRecord.work_order_id == work_order_id,
+            ReviewRecord.work_order_id == work_order_id, in_current_round(ReviewRecord, work_order_id),
             ReviewRecord.review_round == review_round,
             ReviewRecord.action == "CHANGE_REVIEWER",
             ReviewRecord.acted_at > latest_submit_at,
@@ -962,7 +963,7 @@ def route_approved_review(
         latest_approve = (
             db.query(ReviewRecord)
             .filter(
-                ReviewRecord.work_order_id == work_order.id,
+                ReviewRecord.work_order_id == work_order.id, in_current_round(ReviewRecord, work_order.id),
                 ReviewRecord.review_round == payload.review_round,
                 ReviewRecord.action == "APPROVE",
             )
@@ -1071,7 +1072,7 @@ def recall_routed_review(
     latest_approve = (
         db.query(ReviewRecord)
         .filter(
-            ReviewRecord.work_order_id == work_order.id,
+            ReviewRecord.work_order_id == work_order.id, in_current_round(ReviewRecord, work_order.id),
             ReviewRecord.review_round == payload.review_round,
             ReviewRecord.action == "APPROVE",
         )
@@ -1275,7 +1276,7 @@ def list_reviews(
 ) -> ReviewRecordListResponse:
     rows = (
         db.query(ReviewRecord)
-        .filter(ReviewRecord.work_order_id == work_order_id)
+        .filter(ReviewRecord.work_order_id == work_order_id, in_current_round(ReviewRecord, work_order_id))
         .order_by(ReviewRecord.acted_at.desc(), ReviewRecord.id.desc())
         .all()
     )
@@ -1298,7 +1299,7 @@ def withdraw_latest_review_step(
 
     latest = (
         db.query(ReviewRecord)
-        .filter(ReviewRecord.work_order_id == work_order_id)
+        .filter(ReviewRecord.work_order_id == work_order_id, in_current_round(ReviewRecord, work_order_id))
         .order_by(ReviewRecord.acted_at.desc(), ReviewRecord.id.desc())
         .first()
     )
@@ -1337,7 +1338,7 @@ def withdraw_latest_review_step(
         previous_rejection = (
             db.query(ReviewRecord)
             .filter(
-                ReviewRecord.work_order_id == work_order_id,
+                ReviewRecord.work_order_id == work_order_id, in_current_round(ReviewRecord, work_order_id),
                 ReviewRecord.review_round == review_round,
                 ReviewRecord.action == "REJECT_RETURN",
                 ReviewRecord.acted_at < latest.acted_at,
@@ -1353,13 +1354,13 @@ def withdraw_latest_review_step(
 
     previous_record = (
         db.query(ReviewRecord)
-        .filter(ReviewRecord.work_order_id == work_order_id, ReviewRecord.acted_at < latest.acted_at)
+        .filter(ReviewRecord.work_order_id == work_order_id, in_current_round(ReviewRecord, work_order_id), ReviewRecord.acted_at < latest.acted_at)
         .order_by(ReviewRecord.acted_at.desc(), ReviewRecord.id.desc())
         .first()
     )
     stage = f"REVIEW_{review_round}"
     file_query = db.query(WorkOrderFile).filter(
-        WorkOrderFile.work_order_id == work_order_id,
+        WorkOrderFile.work_order_id == work_order_id, in_current_round(WorkOrderFile, work_order_id),
         WorkOrderFile.business_stage == stage,
         WorkOrderFile.file_category.in_(file_categories),
         WorkOrderFile.uploaded_at <= latest.acted_at,
@@ -1384,7 +1385,7 @@ def withdraw_latest_review_step(
                 carried_categories.add("REVIEW_REPLY")
             carried_stage = f"REVIEW_{next_round}"
             carried_files = db.query(WorkOrderFile).filter(
-                WorkOrderFile.work_order_id == work_order_id,
+                WorkOrderFile.work_order_id == work_order_id, in_current_round(WorkOrderFile, work_order_id),
                 WorkOrderFile.business_stage == carried_stage,
                 WorkOrderFile.file_category.in_(carried_categories),
             ).all()
@@ -1394,7 +1395,7 @@ def withdraw_latest_review_step(
                     path.unlink()
                 db.delete(carried_file)
             carried_records = db.query(ReviewRecord).filter(
-                ReviewRecord.work_order_id == work_order_id,
+                ReviewRecord.work_order_id == work_order_id, in_current_round(ReviewRecord, work_order_id),
                 ReviewRecord.review_round == next_round,
                 ReviewRecord.action == "SUBMIT",
                 ReviewRecord.comment.contains(f"{AUTO_FROM_RECORD_MARKER}{latest.id}]"),

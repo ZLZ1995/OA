@@ -33,7 +33,16 @@ class WorkbenchProjectItem(BaseModel):
     latest_remind_at: str | None = None
 
 
+class ReportRecoveryTask(BaseModel):
+    project_id: int
+    project_name: str
+    number: int
+    remaining: int
+    panel: str
+
+
 class WorkbenchResponse(BaseModel):
+    recovery_tasks: list[ReportRecoveryTask] = []
     my_projects: list[WorkbenchProjectItem]
     todo_projects: list[WorkbenchProjectItem]
 

@@ -22,12 +22,13 @@ export async function listReportMailingRecords(workOrderId: number) {
   return data as { items: ReportMailingRecordItem[] }
 }
 
-export async function startReportMailing(workOrderId: number) {
-  const { data } = await http.post(`/report-mailing/work-orders/${workOrderId}/start`)
+export async function startReportMailing(workOrderId: number, reportRound = 0) {
+  const { data } = await http.post(`/report-mailing/work-orders/${workOrderId}/start`, null, { params: { report_round: reportRound } })
   return data as { message: string }
 }
 
 export async function submitReportMailing(workOrderId: number, payload: {
+  report_round?: number
   receiver_name: string
   receiver_phone: string
   receiver_address: string
@@ -37,12 +38,12 @@ export async function submitReportMailing(workOrderId: number, payload: {
   return data as ReportMailingRecordItem
 }
 
-export async function submitReportMailingExpress(workOrderId: number, payload: { express_no: string }) {
+export async function submitReportMailingExpress(workOrderId: number, payload: { express_no: string, report_round?: number }) {
   const { data } = await http.post(`/report-mailing/work-orders/${workOrderId}/print-room`, payload)
   return data as ReportMailingRecordItem
 }
 
-export async function confirmReportMailing(workOrderId: number, payload?: { remark?: string }) {
+export async function confirmReportMailing(workOrderId: number, payload?: { remark?: string, report_round?: number }) {
   const { data } = await http.post(`/report-mailing/work-orders/${workOrderId}/confirm`, payload || {})
   return data as { message: string }
 }

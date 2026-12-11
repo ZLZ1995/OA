@@ -17,6 +17,7 @@ from app.models.project_delete_request import ProjectDeleteRequest
 from app.models.project_member import ProjectMember
 from app.models.project_update_log import ProjectUpdateLog
 from app.models.reminder_event import ReminderEvent
+from app.services.report_revisions import in_current_round
 from app.models.report_mailing_record import ReportMailingRecord
 from app.models.user import User
 from app.models.work_order import WorkOrder
@@ -125,9 +126,9 @@ def _get_readonly_flow_fields(db: Session, project: Project, work_order: WorkOrd
     if not work_order:
         return {}
 
-    print_room_record = db.query(PrintRoomRecord).filter(PrintRoomRecord.work_order_id == work_order.id).first()
+    print_room_record = db.query(PrintRoomRecord).filter(PrintRoomRecord.work_order_id == work_order.id, PrintRoomRecord.report_round == work_order.report_round).first()
     contract = db.query(Contract).filter(Contract.work_order_id == work_order.id).first()
-    mailing_record = db.query(ReportMailingRecord).filter(ReportMailingRecord.work_order_id == work_order.id).order_by(ReportMailingRecord.id.desc()).first()
+    mailing_record = db.query(ReportMailingRecord).filter(ReportMailingRecord.work_order_id == work_order.id, in_current_round(ReportMailingRecord, work_order.id)).order_by(ReportMailingRecord.id.desc()).first()
 
     def user_name(user_id: int | None) -> str | None:
         if not user_id:
@@ -593,6 +594,10 @@ def archive_project(
                 remark="项目人员确认归档",
             )
         )
+    if work_order.report_round and work_order.current_status != WorkOrderStatus.ARCHIVED.value:
+        create_workflow_log(db, work_order_id=work_order.id, from_status=work_order.current_status,
+                            to_status='ARCHIVED', action_type='ARCHIVE_FINALIZE', operator_user_id=current_user.id,
+                            remark=f'第{work_order.report_round}次修订补充归档')
     work_order.current_status = WorkOrderStatus.ARCHIVED.value
     work_order.current_handler_user_id = None
     db.commit()
@@ -759,6 +764,7 @@ def get_project_flow(
             status_display=step,
         ),
         current_work_order_id=work_order.id if work_order else None,
+        report_round=work_order.report_round if work_order else 0,
         current_work_order_status=work_order.current_status if work_order else None,
         current_handler_user_id=work_order.current_handler_user_id if work_order else None,
         current_handler_username=current_handler_username,

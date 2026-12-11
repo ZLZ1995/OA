@@ -13,6 +13,7 @@ from app.db.session import get_db
 from app.models.project import Project
 from app.models.project_member import ProjectMember
 from app.models.user import User
+from app.services.report_revisions import ISSUED_STATES
 from app.models.work_order import WorkOrder
 from app.models.work_order_file import WorkOrderFile
 from app.schemas.file import WorkOrderFileListResponse, WorkOrderFileResponse
@@ -146,6 +147,10 @@ def _ensure_upload_permission(
     current_user: User,
     file_category: str,
 ) -> None:
+    if file_category == "REVISION_EVIDENCE":
+        if current_user.id != work_order.project_leader_id or work_order.current_status not in ISSUED_STATES:
+            raise HTTPException(403, "仅负责人可为已出具报告上传修订来函")
+        return
     if file_category == "ELECTRONIC_DRAFT":
         return
     if file_category == CONTRACT_DRAFT_FILE_CATEGORY:
@@ -219,8 +224,8 @@ def upload_file(
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
 
-    if file_category in {CONTRACT_DRAFT_FILE_CATEGORY, STAMPED_CONTRACT_SCAN_FILE_CATEGORY,
-                         FORMAL_REPORT_FILE_CATEGORY, FINAL_CONTRACT_SCAN_FILE_CATEGORY}:
+    if business_stage.startswith("REVIEW_") or file_category in {CONTRACT_DRAFT_FILE_CATEGORY, STAMPED_CONTRACT_SCAN_FILE_CATEGORY,
+                         FORMAL_REPORT_FILE_CATEGORY, FINAL_CONTRACT_SCAN_FILE_CATEGORY, "REPORT_SCAN", "REVISION_EVIDENCE"}:
         work_order = lock_work_order(db, work_order_id)
     _ensure_upload_permission(db, work_order=work_order, current_user=current_user, file_category=file_category)
 
@@ -358,7 +363,7 @@ def delete_work_order_file(
     row = db.query(WorkOrderFile).filter(WorkOrderFile.id == file_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="文件不存在")
-    if row.file_category in {CONTRACT_DRAFT_FILE_CATEGORY, STAMPED_CONTRACT_SCAN_FILE_CATEGORY}:
+    if row.file_category in {CONTRACT_DRAFT_FILE_CATEGORY, STAMPED_CONTRACT_SCAN_FILE_CATEGORY, "REPORT_ZIP", "REPORT_SCAN", "FORMAL_REPORT", "FINAL_CONTRACT_SCAN", "REVISION_EVIDENCE"} or row.business_stage.startswith("REVIEW_"):
         lock_work_order(db, row.work_order_id)
         db.refresh(row)
         if not row.is_current:
@@ -416,7 +421,7 @@ def replace_work_order_file(
     row = db.query(WorkOrderFile).filter(WorkOrderFile.id == file_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="文件不存在")
-    if row.file_category in {CONTRACT_DRAFT_FILE_CATEGORY, STAMPED_CONTRACT_SCAN_FILE_CATEGORY}:
+    if row.file_category in {CONTRACT_DRAFT_FILE_CATEGORY, STAMPED_CONTRACT_SCAN_FILE_CATEGORY, "REPORT_ZIP", "REPORT_SCAN", "FORMAL_REPORT", "FINAL_CONTRACT_SCAN", "REVISION_EVIDENCE"} or row.business_stage.startswith("REVIEW_"):
         lock_work_order(db, row.work_order_id)
         db.refresh(row)
         if not row.is_current:
@@ -454,13 +459,15 @@ def replace_work_order_file(
 
     _ensure_review_package_unlocked(work_order, row)
 
-    old_path = Path(settings.local_storage_dir) / row.storage_key
+    old_key = row.storage_key
+    old_path = Path(settings.local_storage_dir) / old_key
     storage_key, file_size = save_upload_file(upload)
     row.origin_file_name = upload.filename or "unknown"
     row.storage_key = storage_key
     row.file_size = file_size
     row.uploaded_at = datetime.now(timezone.utc)
-    if old_path.exists():
+    shared = db.query(WorkOrderFile.id).filter(WorkOrderFile.id != row.id, WorkOrderFile.storage_key == old_key).first()
+    if old_path.exists() and not shared:
         old_path.unlink()
     if is_signoff_source_category(row.file_category):
         refresh_archive_synced_file_by_source(db, row)

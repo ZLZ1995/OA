@@ -12,6 +12,7 @@ from app.models.print_room_record import PrintRoomRecord
 from app.models.project import Project
 from app.models.project_member import ProjectMember
 from app.models.user import User
+from app.services.report_revisions import issuance, verify_reissue
 from app.services.contract_revision import lock_work_order, set_contract_status
 from app.models.work_order import WorkOrder
 from app.models.work_order_file import WorkOrderFile
@@ -120,13 +121,14 @@ def get_print_room_info(
 ) -> PrintRoomInfoResponse:
     work_order = db.query(WorkOrder).filter(WorkOrder.id == work_order_id).first()
     contract = db.query(Contract).filter(Contract.work_order_id == work_order_id).first()
-    record = db.query(PrintRoomRecord).filter(PrintRoomRecord.work_order_id == work_order_id).first()
+    record = issuance(db, work_order_id, work_order.report_round) if work_order else None
+    prior = issuance(db, work_order_id, work_order.report_round - 1) if work_order and work_order.report_round else None
     return PrintRoomInfoResponse(
         work_order_id=work_order_id,
         current_status=work_order.current_status if work_order else None,
         current_status_display=work_order.current_status if work_order else None,
         contract_no=contract.contract_no if contract else None,
-        paper_report_no=record.paper_report_no if record else None,
+        paper_report_no=record.paper_report_no if record else prior.paper_report_no if prior else None,
         copy_count=record.copy_count if record else None,
         formal_report_count=work_order.formal_report_count if work_order else None,
         remark=record.remark if record else None,
@@ -628,9 +630,13 @@ def issue_paper_report(
     if not can_transit(from_status, to_status):
         raise HTTPException(status_code=400, detail="非法状态迁移")
 
-    row = db.query(PrintRoomRecord).filter(PrintRoomRecord.work_order_id == work_order.id).first()
+    if payload.report_round != work_order.report_round:
+        raise HTTPException(409, "报告轮次已变化，请刷新")
+    verify_reissue(db, work_order, payload.paper_report_no)
+    row = issuance(db, work_order.id, work_order.report_round)
     if not row:
         row = PrintRoomRecord(
+            report_round=work_order.report_round,
             work_order_id=work_order.id,
             handled_by=current_user.id,
             paper_report_no=payload.paper_report_no,

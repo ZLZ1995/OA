@@ -8,6 +8,7 @@ class WorkOrder(Base, TimestampMixin):
     __tablename__ = "work_orders"
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    report_round: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
     work_order_no: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)

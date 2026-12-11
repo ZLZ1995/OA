@@ -93,7 +93,28 @@ def _todo_action_text(
 
 @router.get("", response_model=WorkbenchResponse)
 def get_workbench(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> WorkbenchResponse:
-    return _get_workbench(db, current_user)
+    from app.models.print_room_record import PrintRoomRecord
+    from app.models.report_revision import ReportRevision
+    from app.schemas.workbench import ReportRecoveryTask
+    from app.services.report_revisions import outstanding
+    result = _get_workbench(db, current_user)
+    tasks = db.query(ReportRevision, PrintRoomRecord, WorkOrder, Project).join(
+        WorkOrder, WorkOrder.id == ReportRevision.work_order_id).join(Project, Project.id == WorkOrder.project_id).join(
+        PrintRoomRecord, (PrintRoomRecord.work_order_id == WorkOrder.id) &
+        (PrintRoomRecord.report_round == ReportRevision.round_no - 1)).filter(
+        Project.deleted_at.is_(None), ReportRevision.closed_reason.is_(None),
+        (WorkOrder.project_leader_id == current_user.id) | (WorkOrder.chief_appraiser_user_id == current_user.id))
+    for row, prior, order, project in tasks:
+        remaining = outstanding(row, prior)
+        leader = current_user.id == order.project_leader_id
+        if row.unissued is not None and remaining == 0:
+            continue
+        if not leader and (row.approved_by or row.unissued is None or row.round_no != order.report_round
+                           or order.signoff_status not in {'REVIEWING', 'APPROVED'}):
+            continue
+        result.recovery_tasks.append(ReportRecoveryTask(project_id=project.id, project_name=project.project_name,
+            number=row.round_no, remaining=remaining, panel='issue' if leader else 'signoff'))
+    return result
 
 
 def _get_workbench(db: Session, current_user: User, project_ids: list[int] | None = None) -> WorkbenchResponse:

@@ -1,6 +1,7 @@
 import http from './http'
 
 export interface WorkOrderItem {
+  report_round?: number
   id: number
   work_order_no?: string
   project_id: number

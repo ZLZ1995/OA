@@ -37,7 +37,8 @@
           <el-form-item>
             <el-space wrap>
               <el-button type="primary" @click="onIssueOfficialContract">出具正式合同</el-button>
-              <el-button type="success" @click="onIssuePaperReport">登记纸质报告出具</el-button>
+              <el-button v-if="selectedOrder?.report_round" type="success" @click="router.push({path: `/projects/${selectedOrder.project_id}/flow`, query: {todoPanel: 'issue'}})">办理修订版出具</el-button>
+              <el-button v-else type="success" @click="onIssuePaperReport">登记纸质报告出具</el-button>
             </el-space>
           </el-form-item>
         </el-form>
@@ -67,7 +68,8 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listWorkOrders, type WorkOrderItem } from '@/api/workorders'
 import { issueOfficialContract, issuePaperReport, type PrintRoomRecordItem } from '@/api/printRoom'
@@ -82,6 +84,9 @@ const form = reactive({
   copy_count: 1,
   remark: ''
 })
+
+const router = useRouter()
+const selectedOrder = computed(() => workOrderOptions.value.find(order => order.id === form.work_order_id))
 
 function ensureWorkOrderSelected(): boolean {
   if (!form.work_order_id) {

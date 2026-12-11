@@ -224,7 +224,7 @@ def _collect_rows(
     for project in projects:
         work_order = db.query(WorkOrder).filter(WorkOrder.project_id == project.id).order_by(WorkOrder.id.desc()).first()
         leader = db.query(User).filter(User.id == project.project_leader_id).first()
-        record = db.query(PrintRoomRecord).filter(PrintRoomRecord.work_order_id == work_order.id).first() if work_order else None
+        record = db.query(PrintRoomRecord).filter(PrintRoomRecord.work_order_id == work_order.id, PrintRoomRecord.report_round == work_order.report_round).first() if work_order else None
         archive = db.query(Archive).filter(Archive.work_order_id == work_order.id).first() if work_order else None
         latest_contract_file = (
             db.query(WorkOrderFile)

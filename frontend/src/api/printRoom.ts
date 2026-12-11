@@ -118,6 +118,7 @@ export interface PrintRoomRecordItem {
 }
 
 export async function issuePaperReport(payload: {
+  report_round?: number
   work_order_id: number
   paper_report_no: string
   copy_count: number

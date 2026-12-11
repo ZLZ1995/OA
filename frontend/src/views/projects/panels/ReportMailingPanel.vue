@@ -244,10 +244,11 @@ async function submitMailing() {
     return
   }
   if (!['REPORT_MAILING', 'REPORT_MAILING_COMPLETED'].includes(props.flowInfo?.current_work_order_status || '')) {
-    await startReportMailing(props.workOrderId)
+    await startReportMailing(props.workOrderId, props.flowInfo?.report_round)
   }
   const resubmitting = hasSubmittedOnce.value
   await submitReportMailing(props.workOrderId, {
+    report_round: props.flowInfo?.report_round,
     receiver_name: form.receiver_name.trim(),
     receiver_phone: form.receiver_phone.trim(),
     receiver_address: form.receiver_address.trim(),
@@ -265,7 +266,7 @@ async function submitExpress() {
     ElMessage.warning('请填写快递单号')
     return
   }
-  await submitReportMailingExpress(props.workOrderId, { express_no: expressNo.value.trim() })
+  await submitReportMailingExpress(props.workOrderId, { express_no: expressNo.value.trim(), report_round: props.flowInfo?.report_round })
   expressNo.value = ''
   ElMessage.success('快递单号已提交')
   await load()
@@ -274,7 +275,7 @@ async function submitExpress() {
 
 async function confirmMailing() {
   if (!props.workOrderId) return
-  await confirmReportMailing(props.workOrderId)
+  await confirmReportMailing(props.workOrderId, { report_round: props.flowInfo?.report_round })
   ElMessage.success('报告邮寄已确认完成')
   await load()
   emit('changed')
