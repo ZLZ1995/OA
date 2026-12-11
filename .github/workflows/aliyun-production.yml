@@ -1,0 +1,97 @@
+name: Release OA to Aliyun
+on:
+  workflow_dispatch:
+    inputs:
+      expected_live:
+        description: Current production image tag (both services)
+        required: true
+        default: signoff-0104b36ce3d1
+permissions: {}
+concurrency:
+  group: oa-aliyun-production
+  cancel-in-progress: false
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      digest: ${{ steps.bundle.outputs.digest }}
+      asset_tag: ${{ steps.bundle.outputs.asset_tag }}
+    steps:
+      - name: Check cloud configuration
+        env:
+          ROLE: ${{ vars.ALIYUN_ROLE_ARN }}
+          PROVIDER: ${{ vars.ALIYUN_OIDC_PROVIDER_ARN }}
+          INSTANCE: ${{ vars.ALIYUN_ECS_ID }}
+        run: |
+          for v in ROLE PROVIDER INSTANCE; do
+            [[ -n "${!v}" ]] || { echo "::error::Missing Aliyun configuration ($v). See docs/aliyun-release.md"; exit 1; }
+          done
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - working-directory: backend
+        run: |
+          pip install -q -r requirements.txt
+          python -m pytest -q
+      - working-directory: frontend
+        env:
+          VITE_API_BASE_URL: /api/v1
+        run: |
+          npm ci
+          find src -name '*.test.ts' -print0 | xargs -0 node_modules/.bin/tsx --test
+          npm run build:strict
+      - id: bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bundle"
+          git archive HEAD backend/app backend/migrations backend/requirements.txt deploy/aliyun/release.py | tar -x -C "$RUNNER_TEMP/bundle"
+          cp -r frontend/dist "$RUNNER_TEMP/bundle/web"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/bundle/web/oa-release.txt"
+          tar -czf "$RUNNER_TEMP/oa.tgz" -C "$RUNNER_TEMP/bundle" .
+          echo "digest=$(sha256sum "$RUNNER_TEMP/oa.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          gh release create "oa-aliyun-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/oa.tgz" --target "$GITHUB_SHA" --prerelease --latest=false --title "Aliyun build ${GITHUB_SHA:0:12}" --notes "Application package for the Aliyun deployment workflow."
+          echo "asset_tag=oa-aliyun-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+    # Preserve the original asset on a rerun of only the deploy job.
+  deploy:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: pip install aliyun-python-sdk-core==2.16.0
+      - id: ram
+        uses: aliyun/configure-aliyun-credentials-action@1e5248c8d5d93a8781ac344a68e19a43341e79e6
+        with:
+          role-to-assume: ${{ vars.ALIYUN_ROLE_ARN }}
+          oidc-provider-arn: ${{ vars.ALIYUN_OIDC_PROVIDER_ARN }}
+          role-session-expiration: 3600
+      - name: Deploy through Cloud Assistant
+        env:
+          CLOUD_ID: ${{ steps.ram.outputs.aliyun-access-key-id }}
+          CLOUD_KEY: ${{ steps.ram.outputs.aliyun-access-key-secret }}
+          CLOUD_TOKEN: ${{ steps.ram.outputs.aliyun-security-token }}
+          ECS_ID: ${{ vars.ALIYUN_ECS_ID }}
+          EXPECTED_LIVE: ${{ inputs.expected_live }}
+          PACKAGE_SHA256: ${{ needs.package.outputs.digest }}
+          ASSET_TAG: ${{ needs.package.outputs.asset_tag }}
+        run: python deploy/aliyun/dispatch.py
+      - name: Check public frontend and API
+        run: |
+          test "$(curl -fsS --retry 3 "https://zhongqinoa01.com/oa-release.txt?sha=$GITHUB_SHA")" = "$GITHUB_SHA"
+          curl -fsS https://zhongqinoa01.com/api/v1/health | jq -e '.status == "ok"'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' https://zhongqinoa01.com/api/v1/report-revisions/0)" = 401
