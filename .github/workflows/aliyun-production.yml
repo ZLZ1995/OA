@@ -16,17 +16,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    outputs:
-      digest: ${{ steps.bundle.outputs.digest }}
-      asset_tag: ${{ steps.bundle.outputs.asset_tag }}
     steps:
       - name: Check cloud configuration
         env:
+          COMMAND: ${{ vars.ALIYUN_COMMAND_ID }}
           ROLE: ${{ vars.ALIYUN_ROLE_ARN }}
           PROVIDER: ${{ vars.ALIYUN_OIDC_PROVIDER_ARN }}
           INSTANCE: ${{ vars.ALIYUN_ECS_ID }}
         run: |
-          for v in ROLE PROVIDER INSTANCE; do
+          for v in ROLE PROVIDER INSTANCE COMMAND; do
             [[ -n "${!v}" ]] || { echo "::error::Missing Aliyun configuration ($v). See docs/aliyun-release.md"; exit 1; }
           done
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -51,17 +49,16 @@ jobs:
           npm run build:strict
       - id: bundle
         env:
+          EXPECTED_LIVE: ${{ inputs.expected_live }}
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/bundle"
           git archive HEAD backend/app backend/migrations backend/requirements.txt deploy/aliyun/release.py | tar -x -C "$RUNNER_TEMP/bundle"
           cp -r frontend/dist "$RUNNER_TEMP/bundle/web"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/bundle/web/oa-release.txt"
+          printf '%s\n' "$EXPECTED_LIVE" > "$RUNNER_TEMP/bundle/expected-live.txt"
           tar -czf "$RUNNER_TEMP/oa.tgz" -C "$RUNNER_TEMP/bundle" .
-          echo "digest=$(sha256sum "$RUNNER_TEMP/oa.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           gh release create "oa-aliyun-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/oa.tgz" --target "$GITHUB_SHA" --prerelease --latest=false --title "Aliyun build ${GITHUB_SHA:0:12}" --notes "Application package for the Aliyun deployment workflow."
-          echo "asset_tag=oa-aliyun-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-    # Preserve the original asset on a rerun of only the deploy job.
   deploy:
     needs: package
     runs-on: ubuntu-latest
@@ -85,10 +82,8 @@ jobs:
           CLOUD_ID: ${{ steps.ram.outputs.aliyun-access-key-id }}
           CLOUD_KEY: ${{ steps.ram.outputs.aliyun-access-key-secret }}
           CLOUD_TOKEN: ${{ steps.ram.outputs.aliyun-security-token }}
+          COMMAND_ID: ${{ vars.ALIYUN_COMMAND_ID }}
           ECS_ID: ${{ vars.ALIYUN_ECS_ID }}
-          EXPECTED_LIVE: ${{ inputs.expected_live }}
-          PACKAGE_SHA256: ${{ needs.package.outputs.digest }}
-          ASSET_TAG: ${{ needs.package.outputs.asset_tag }}
         run: python deploy/aliyun/dispatch.py
       - name: Check public frontend and API
         run: |
