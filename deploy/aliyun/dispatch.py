@@ -1,5 +1,4 @@
 """Submit the checked GitHub package to the configured ECS instance."""
-import base64
 import json
 import os
 import re
@@ -18,10 +17,7 @@ def checked(name, pattern):
 
 
 region = "cn-hangzhou"
-sha = checked("GITHUB_SHA", r"[0-9a-f]{40}")
-digest = checked("PACKAGE_SHA256", r"[0-9a-f]{64}")
-tag = checked("ASSET_TAG", r"oa-aliyun-[0-9]+-[0-9]+")
-previous = checked("EXPECTED_LIVE", r"(?:signoff-0104b36ce3d1|gh-[0-9a-f]{40})")
+command_id = checked("COMMAND_ID", r"c-[A-Za-z0-9]+")
 instance = checked("ECS_ID", r"i-[A-Za-z0-9]+")
 credential = StsTokenCredential(os.environ["CLOUD_ID"], os.environ["CLOUD_KEY"], os.environ["CLOUD_TOKEN"])
 client = AcsClient(region_id=region, credential=credential, auto_retry=False)
@@ -40,25 +36,9 @@ def ecs(action, params):
     return json.loads(client.do_action_with_exception(request))
 
 
-command = f"""#!/bin/bash
-set -euo pipefail
-umask 077
-mountpoint -q /data
-exec 9>/opt/oa/deployment/github-release.lock
-flock -n 9
-tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
-cd "$tmp"
-curl -fLsS --retry 3 --max-time 300 -o oa.tgz 'https://github.com/ZLZ1995/OA/releases/download/{tag}/oa.tgz'
-echo '{digest}  oa.tgz' | sha256sum -c -
-tar -xzf oa.tgz
-python3 deploy/aliyun/release.py {sha} {previous}
-"""
-result = ecs("RunCommand", {
-    "RegionId": region, "InstanceId.1": instance, "Type": "RunShellScript",
-    "Name": f"OA-GitHub-{sha[:12]}", "Timeout": "3000",
-    "CommandContent": base64.b64encode(command.encode()).decode(),
-    "ClientToken": f"{tag}-{os.environ['GITHUB_RUN_ATTEMPT']}",
+result = ecs("InvokeCommand", {
+    "RegionId": region, "InstanceId.1": instance, "CommandId": command_id,
+    "ClientToken": f"oa-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}",
 })
 invocation = result["InvokeId"]
 print(f"Cloud Assistant invocation {invocation}", flush=True)

@@ -6,12 +6,13 @@
 
 阿里云 RAM 管理员建立 OIDC 身份提供商，发行方为 `https://token.actions.githubusercontent.com`，受众为 `sts.aliyuncs.com`。给 GitHub 创建发布角色，信任策略的主体指定该提供商，操作为 `sts:AssumeRoleWithOIDC`。将信任条件 `oidc:iss`、`oidc:aud` 和 `oidc:sub` 用 StringEquals 分别限定到上述发行方、受众和 `repo:ZLZ1995/OA:ref:refs/heads/main`。此流程的部署作业使用分支身份。限制 main 的写入权限。
 
-角色需有杭州目标 ECS 的 `ecs:RunCommand` 及查询运行结果的 `ecs:DescribeInvocationResults` 权限。按阿里云 RAM 操作的资源级支持范围授权，云助手须已在实例上运行。此角色可在该实例执行系统命令，请将执行权限仅授予目标实例。在仓库 Settings → Secrets and variables → Actions → Variables 填入以下仓库变量。无需长期 AccessKey，也无需对 GitHub 开放 SSH。
+管理员将 deploy/aliyun/cloud-command.sh 登记为杭州云助手 Shell 命令，关闭命令参数，超时 3000 秒。角色需有该命令及杭州目标 ECS 的 `ecs:InvokeCommand` 及查询运行结果的 `ecs:DescribeInvocationResults` 权限。按阿里云 RAM 操作的资源级支持范围授权，云助手须已在实例上运行。此角色可在该实例执行系统命令，请将执行权限仅授予目标实例。在仓库 Settings → Secrets and variables → Actions → Variables 填入以下仓库变量。无需长期 AccessKey，也无需对 GitHub 开放 SSH。
 
 | 变量 | 取值 |
 | --- | --- |
 | ALIYUN_OIDC_PROVIDER_ARN | RAM 提供商的完整 ARN |
 | ALIYUN_ROLE_ARN | 上述发布角色的完整 ARN |
+| ALIYUN_COMMAND_ID | 预设命令的 ID |
 | ALIYUN_ECS_ID | 杭州正式实例 ID |
 
 ## 发布和核验
