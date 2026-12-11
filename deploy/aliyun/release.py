@@ -87,6 +87,11 @@ def main(sha, previous):
         config["services"][service]["image"] = f"oa-{service}:{target}"
     run("docker", "run", "--rm", "--network=none", "-w", "/app/backend", "--entrypoint", "python",
         "oa-backend:" + target, "-c", "from app.api.router import api_router; p={r.path for r in api_router.routes}; assert any('/report-revisions/' in s for s in p) and any(s.endswith('/return-owner-upload') for s in p)")
+    for service, filename, expected in json.loads(Path("inherited-media.json").read_text()):
+        actual = output("docker", "run", "--rm", "--network=none", "--entrypoint", "sha256sum",
+                        f"oa-{service}:{target}", filename).split()[0]
+        if actual != expected:
+            raise RuntimeError(f"Candidate image differs from GitHub for {filename}")
     previous_config = CONFIG.with_name(f"compose.before-{sha[:12]}-{time.time_ns()}.json")
     shutil.copy2(CONFIG, previous_config)
     candidate = previous_config.with_suffix(".candidate.json")

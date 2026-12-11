@@ -30,6 +30,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
@@ -57,6 +58,7 @@ jobs:
           cp -r frontend/dist "$RUNNER_TEMP/bundle/web"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/bundle/web/oa-release.txt"
           printf '%s\n' "$EXPECTED_LIVE" > "$RUNNER_TEMP/bundle/expected-live.txt"
+          python deploy/aliyun/reuse_static.py "/bundle" ""
           tar -czf "$RUNNER_TEMP/oa.tgz" -C "$RUNNER_TEMP/bundle" .
           gh release create "oa-aliyun-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/oa.tgz" --target "$GITHUB_SHA" --prerelease --latest=false --title "Aliyun build ${GITHUB_SHA:0:12}" --notes "Application package for the Aliyun deployment workflow."
   deploy:
