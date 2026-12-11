@@ -33,7 +33,9 @@ export async function returnSignoffToThird(workOrderId: number) {
   return data as { message: string }
 }
 
-export async function returnSignoffToOwnerUpload(workOrderId: number) {
-  const { data } = await http.post(`/signoff/work-orders/${workOrderId}/return-owner-upload`)
+export type SignoffReturnFile = 'FORMAL_REPORT' | 'FINAL_CONTRACT_SCAN'
+
+export async function returnSignoffToOwnerUpload(workOrderId: number, fileCategory: SignoffReturnFile) {
+  const { data } = await http.post(`/signoff/work-orders/${workOrderId}/return-owner-upload`, { file_category: fileCategory })
   return data as { message: string }
 }

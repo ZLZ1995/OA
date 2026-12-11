@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -11,6 +13,7 @@ from app.models.role import Role
 from app.models.user import User
 from app.models.user_role import UserRole
 from app.models.work_order import WorkOrder
+from app.services.contract_revision import lock_work_order
 from app.services.archive_sync_service import sync_signoff_files_to_archive
 from app.services.chief_appraiser_service import (
     CHIEF_APPRAISER_ROLE_CODES,
@@ -31,6 +34,10 @@ router = APIRouter(prefix="/signoff", tags=["signoff"])
 
 class SignoffApproveRequest(BaseModel):
     print_room_handler_id: int
+
+
+class SignoffReturnUploadRequest(BaseModel):
+    file_category: Literal["FORMAL_REPORT", "FINAL_CONTRACT_SCAN"]
 
 
 class EnterSignoffReviewRequest(BaseModel):
@@ -249,7 +256,6 @@ def enter_signoff_review(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles("PROJECT_LEADER", "PROJECT_MEMBER", "ADMIN")),
 ) -> dict[str, str]:
-    from app.services.contract_revision import lock_work_order
     work_order = lock_work_order(db, work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
@@ -260,7 +266,7 @@ def enter_signoff_review(
 
     if work_order.signoff_status in {"REUPLOAD_FORMAL_REPORT", "REUPLOAD_FINAL_CONTRACT_SCAN"}:
         label = "报告附件" if work_order.signoff_status == "REUPLOAD_FORMAL_REPORT" else "合同扫描件"
-        raise HTTPException(409, f"请先上传文印室要求补传的{label}，再提交签发")
+        raise HTTPException(409, f"请先重新上传{label}，再提交签发")
 
     assert_signoff_ready(db, work_order)
 
@@ -311,7 +317,7 @@ def approve_signoff(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles(*CHIEF_APPRAISER_ROLE_CODES, "ADMIN")),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == work_order_id).first()
+    work_order = lock_work_order(db, work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
     project = _get_project(db, work_order)
@@ -367,7 +373,7 @@ def return_signoff_to_third_review(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles(*CHIEF_APPRAISER_ROLE_CODES, "ADMIN")),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == work_order_id).first()
+    work_order = lock_work_order(db, work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
     project = _get_project(db, work_order)
@@ -409,8 +415,9 @@ def return_signoff_to_owner_upload(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles(*CHIEF_APPRAISER_ROLE_CODES, "ADMIN")),
+    payload: SignoffReturnUploadRequest | None = None,
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == work_order_id).first()
+    work_order = lock_work_order(db, work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
     project = _get_project(db, work_order)
@@ -418,9 +425,20 @@ def return_signoff_to_owner_upload(
     if work_order.current_status != WorkOrderStatus.SIGNOFF_REVIEWING.value:
         raise HTTPException(status_code=400, detail="当前状态不可退回项目负责人")
 
+    if not work_order.project_leader_id:
+        raise HTTPException(status_code=409, detail="工单缺少项目负责人")
+    message = "已退回项目负责人上传附件"
+    remark = "签发认为附件或合同有误，请重新上传"
+    signoff_status = "RETURNED_TO_OWNER"
+    if payload:
+        label = "报告附件" if payload.file_category == "FORMAL_REPORT" else "合同扫描件"
+        message = f"已退回项目负责人重新提交{label}"
+        remark = f"签发审核要求项目负责人重新提交{label}"
+        signoff_status = f"REUPLOAD_{payload.file_category}"
+
     work_order.current_status = WorkOrderStatus.WAIT_OWNER_SIGNOFF_UPLOAD.value
     work_order.current_handler_user_id = work_order.project_leader_id
-    work_order.signoff_status = "RETURNED_TO_OWNER"
+    work_order.signoff_status = signoff_status
     create_workflow_log(
         db,
         work_order_id=work_order.id,
@@ -428,7 +446,7 @@ def return_signoff_to_owner_upload(
         to_status=WorkOrderStatus.WAIT_OWNER_SIGNOFF_UPLOAD.value,
         action_type="RETURN_SIGNOFF_TO_OWNER_UPLOAD",
         operator_user_id=current_user.id,
-        remark="签发认为附件或合同有误",
+        remark=remark,
     )
     if project:
         for receiver_user_id in {work_order.project_leader_id, work_order.initiator_user_id}:
@@ -440,7 +458,7 @@ def return_signoff_to_owner_upload(
                     sender_user=current_user,
                     receiver_user_id=receiver_user_id,
                     action_name="RETURN_SIGNOFF_TO_OWNER_UPLOAD",
-                    comment="签发认为附件或合同有误，请重新上传",
+                    comment=remark,
                 )
     db.commit()
-    return {"message": "已退回项目负责人上传附件"}
+    return {"message": message}

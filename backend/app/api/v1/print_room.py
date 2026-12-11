@@ -35,6 +35,7 @@ from app.services.contract_print_room_flow import (
     has_current_stamped_contract_scan,
 )
 from app.services.project_role_conflict_service import get_project_party_user_ids, validate_support_role_not_project_party
+from app.services.project_flow import can_route_legacy_print_return
 from app.services.workflow_log_service import create_workflow_log
 from app.services.workflow_notification_service import send_workflow_notification
 from app.workflows.states import WorkOrderStatus
@@ -433,7 +434,7 @@ def rollback_to_third(
     payload: PrintRoomRollbackRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    _: set[str] = Depends(require_roles("PRINT_ROOM", "ADMIN")),
+    _: set[str] = Depends(require_roles("PRINT_ROOM", "THIRD_REVIEWER", "ADMIN")),
 ) -> dict[str, str]:
     return _return_print_work(db, current_user, payload, WorkOrderStatus.THIRD_REVIEWING,
                               "RETURNED_TO_THIRD", "ROLLBACK_THIRD", "已退回三审处理")
@@ -444,7 +445,7 @@ def return_print_attachment(
     payload: PrintRoomAttachmentReturnRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    _: set[str] = Depends(require_roles("PRINT_ROOM", "ADMIN")),
+    _: set[str] = Depends(require_roles("PRINT_ROOM", "THIRD_REVIEWER", "ADMIN")),
 ) -> dict[str, str]:
     label = "报告附件" if payload.file_category == "FORMAL_REPORT" else "合同扫描件"
     return _return_print_work(db, current_user, payload, WorkOrderStatus.WAIT_OWNER_SIGNOFF_UPLOAD,
@@ -456,7 +457,10 @@ def _return_print_work(db, current_user, payload, destination, signoff_status, a
     order = lock_work_order(db, payload.work_order_id)
     if not order:
         raise HTTPException(404, "工单不存在")
-    _ensure_print_room_handler(order, current_user)
+    if not can_route_legacy_print_return(db, order, current_user):
+        if not _is_admin(current_user) and not any(item.role.code == "PRINT_ROOM" for item in current_user.roles):
+            raise HTTPException(403, "仅指定文印人员或该退回工单的当前三审办理人可操作")
+        _ensure_print_room_handler(order, current_user)
     source = WorkOrderStatus(order.current_status)
     if source not in {WorkOrderStatus.PRINTROOM_PROCESSING, WorkOrderStatus.THIRD_APPROVED_WAIT_PRINTROOM}:
         raise HTTPException(409, "工单已流转，请刷新查看当前办理环节")

@@ -48,6 +48,7 @@ class ProjectFlowResponse(BaseModel):
     project: ProjectFlowProject
     current_work_order_id: int | None = None
     report_round: int = 0
+    can_route_legacy_print_return: bool = False
     current_work_order_status: str | None = None
     current_handler_user_id: int | None = None
     current_handler_username: str | None = None

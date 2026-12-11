@@ -80,6 +80,7 @@
 </template>
 
 <script setup lang="ts">
+import { canReviewSignoff } from '@/utils/signoffAccess'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -191,6 +192,7 @@ const roleFlowNodes = computed(() => {
   }
   if (roleName.includes('审老师') || roles.some(role => ['FIRST_REVIEWER', 'SECOND_REVIEWER', 'THIRD_REVIEWER'].includes(role))) {
     const reviewerNodeKeys = new Set(['review'])
+    if (flow.value?.can_route_legacy_print_return) reviewerNodeKeys.add('issue')
     if (['THIRD_APPROVED_WAIT_OWNER_CONFIRM_SEND', 'WAIT_OWNER_EXTERNAL_AUDIT_CONFIRM'].includes(currentStatus)) {
       reviewerNodeKeys.add('externalAuditConfirm')
     }
@@ -216,6 +218,10 @@ const roleFlowNodes = computed(() => {
 
 const visibleFlowNodes = computed(() => {
   const nodes = [...roleFlowNodes.value]
+  if (canReviewSignoff(flow.value, userRoles.value, auth.user?.id) && !nodes.some(node => node.key === 'signoff')) {
+    const signoff = availableNodes.value.find(node => node.key === 'signoff')
+    if (signoff) nodes.push(signoff)
+  }
   if (flow.value?.contract_review_status === 'CONTRACT_REVIEWING' &&
       flow.value.contract_reviewer_id === auth.user?.id && !nodes.some(n => n.key === 'contractReview')) {
     const review = availableNodes.value.find(n => n.key === 'contractReview')
@@ -274,6 +280,7 @@ function resolveCurrentTodoLabel() {
 }
 
 function preferredNodeForCurrentStatus() {
+  if (flow.value?.can_route_legacy_print_return) return 'issue'
   if (flow.value?.contract_review_status === 'CONTRACT_REVIEWING' &&
       auth.user?.id === flow.value.contract_reviewer_id) return 'contractReview'
   return workflowPanel(flow.value?.current_work_order_status || '')
