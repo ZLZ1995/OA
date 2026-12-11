@@ -58,7 +58,7 @@ jobs:
           cp -r frontend/dist "$RUNNER_TEMP/bundle/web"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/bundle/web/oa-release.txt"
           printf '%s\n' "$EXPECTED_LIVE" > "$RUNNER_TEMP/bundle/expected-live.txt"
-          python deploy/aliyun/reuse_static.py "/bundle" ""
+          python deploy/aliyun/reuse_static.py "$RUNNER_TEMP/bundle" "$EXPECTED_LIVE"
           tar -czf "$RUNNER_TEMP/oa.tgz" -C "$RUNNER_TEMP/bundle" .
           gh release create "oa-aliyun-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/oa.tgz" --target "$GITHUB_SHA" --prerelease --latest=false --title "Aliyun build ${GITHUB_SHA:0:12}" --notes "Application package for the Aliyun deployment workflow."
   deploy:
