@@ -36,6 +36,8 @@ def init_db() -> None:
     backup_sqlite_if_needed()
     Base.metadata.create_all(bind=engine)
     with Session(engine) as db:
+        from app.db.report_rounds import upgrade_report_rounds
+        upgrade_report_rounds(db.connection())
         ensure_project_columns(db)
         ensure_work_order_columns(db)
         ensure_work_order_file_columns(db)

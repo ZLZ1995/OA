@@ -15,6 +15,8 @@ from app.schemas.report_mailing import (
     ReportMailingRecordResponse,
     ReportMailingSubmitRequest,
 )
+from app.services.contract_revision import lock_work_order
+from app.services.report_revisions import in_current_round, issuance
 from app.services.workflow_notification_service import send_workflow_notification
 from app.services.workflow_log_service import create_workflow_log
 from app.workflows.states import WorkOrderStatus
@@ -59,7 +61,7 @@ def list_report_mailing_records(
 ) -> ReportMailingRecordListResponse:
     rows = (
         db.query(ReportMailingRecord)
-        .filter(ReportMailingRecord.work_order_id == work_order_id)
+        .filter(ReportMailingRecord.work_order_id == work_order_id, in_current_round(ReportMailingRecord, work_order_id))
         .order_by(ReportMailingRecord.created_at.desc(), ReportMailingRecord.id.desc())
         .all()
     )
@@ -69,12 +71,17 @@ def list_report_mailing_records(
 @router.post("/work-orders/{work_order_id}/start")
 def start_report_mailing(
     work_order_id: int,
+    report_round: int = 0,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == work_order_id).first()
+    work_order = lock_work_order(db, work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
+    if report_round != work_order.report_round:
+        raise HTTPException(409, "寄送轮次已变化，请刷新")
+    if work_order.report_round and not issuance(db, work_order_id, work_order.report_round):
+        raise HTTPException(409, "修订版尚未出具，原版已停止寄送")
     if not _is_project_party(db, work_order, current_user):
         raise HTTPException(status_code=403, detail="仅项目负责人、创建人或项目组成员可发起报告邮寄")
     if work_order.current_status not in {
@@ -110,9 +117,11 @@ def submit_report_mailing(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ReportMailingRecordResponse:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == work_order_id).first()
+    work_order = lock_work_order(db, work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
+    if work_order.report_round != payload.report_round or (work_order.report_round and not issuance(db, work_order_id, work_order.report_round)):
+        raise HTTPException(409, "本轮尚未出具或寄送轮次已变化")
     if not _is_project_party(db, work_order, current_user):
         raise HTTPException(status_code=403, detail="仅项目方可提交邮寄信息")
     if not work_order.print_room_handler_id:
@@ -120,7 +129,7 @@ def submit_report_mailing(
 
     latest_record = (
         db.query(ReportMailingRecord)
-        .filter(ReportMailingRecord.work_order_id == work_order_id)
+        .filter(ReportMailingRecord.work_order_id == work_order_id, in_current_round(ReportMailingRecord, work_order_id))
         .order_by(ReportMailingRecord.id.desc())
         .first()
     )
@@ -181,15 +190,17 @@ def submit_report_mailing_express(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ReportMailingRecordResponse:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == work_order_id).first()
+    work_order = lock_work_order(db, work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
+    if work_order.report_round != payload.report_round or (work_order.report_round and not issuance(db, work_order_id, work_order.report_round)):
+        raise HTTPException(409, "本轮尚未出具或寄送轮次已变化")
     if current_user.id != work_order.print_room_handler_id and not any(item.role.code == "ADMIN" for item in current_user.roles):
         raise HTTPException(status_code=403, detail="仅文印室办理人员可填写快递单号")
 
     latest = (
         db.query(ReportMailingRecord)
-        .filter(ReportMailingRecord.work_order_id == work_order_id)
+        .filter(ReportMailingRecord.work_order_id == work_order_id, in_current_round(ReportMailingRecord, work_order_id))
         .order_by(ReportMailingRecord.id.desc())
         .first()
     )
@@ -247,15 +258,17 @@ def confirm_report_mailing(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == work_order_id).first()
+    work_order = lock_work_order(db, work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
+    if work_order.report_round != payload.report_round or (work_order.report_round and not issuance(db, work_order_id, work_order.report_round)):
+        raise HTTPException(409, "本轮尚未出具或寄送轮次已变化")
     if not _is_project_party(db, work_order, current_user):
         raise HTTPException(status_code=403, detail="仅项目方可确认已寄出")
 
     latest = (
         db.query(ReportMailingRecord)
-        .filter(ReportMailingRecord.work_order_id == work_order_id)
+        .filter(ReportMailingRecord.work_order_id == work_order_id, in_current_round(ReportMailingRecord, work_order_id))
         .order_by(ReportMailingRecord.id.desc())
         .first()
     )

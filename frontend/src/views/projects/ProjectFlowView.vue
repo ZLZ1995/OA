@@ -63,6 +63,7 @@
             @changed="onPanelChanged"
             @navigate="onPanelNavigate"
           />
+          <ReportRevisionActions v-if="flow?.report_round && workOrderId && activeNode !== 'issue'" :work-order-id="workOrderId" :status="flow.current_work_order_status || ''" @changed="onPanelChanged" />
         </el-card>
       </el-col>
 
@@ -91,6 +92,7 @@ import ProjectMembersPanel from './panels/ProjectMembersPanel.vue'
 import ContractUploadPanel from './panels/ContractUploadPanel.vue'
 import ReviewSubmitPanel from './panels/ReviewSubmitPanel.vue'
 import SignoffPanel from './panels/SignoffPanel.vue'
+import ReportRevisionActions from './panels/ReportRevisionActions.vue'
 import ReportIssuePanel from './panels/ReportIssuePanel.vue'
 import ReportMailingPanel from './panels/ReportMailingPanel.vue'
 import ArchivePanel from './panels/ArchivePanel.vue'
@@ -235,7 +237,7 @@ const todoBannerTitle = computed(() => {
   if (!flow.value) return ''
   const label = currentTodoLabel(resolveCurrentTodoLabel(), flow.value.project.current_step, activeNodeLabel.value)
   if (!label) return ''
-  return `当前待办环节：${label} ｜ 当前办理账号：${currentHandlerAccountLabel.value}`
+  return `当前待办环节：${flow.value.report_round ? `第 ${flow.value.report_round} 次修订 · ` : ''}${label} ｜ 当前办理账号：${currentHandlerAccountLabel.value}`
 })
 
 const currentHandlerAccountLabel = computed(() => {

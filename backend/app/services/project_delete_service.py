@@ -16,6 +16,7 @@ from app.models.project_delete_request import ProjectDeleteRequest
 from app.models.project_member import ProjectMember
 from app.models.project_update_log import ProjectUpdateLog
 from app.models.report_mailing_record import ReportMailingRecord
+from app.models.report_revision import ReportRevision
 from app.models.report_version import ReportVersion
 from app.models.review_record import ReviewRecord
 from app.models.work_order import WorkOrder
@@ -31,6 +32,8 @@ def now_local() -> datetime:
 def can_project_owner_delete_direct(work_order: WorkOrder | None) -> bool:
     if not work_order:
         return True
+    if work_order.report_round:
+        return False
     current_step = normalize_project_step(work_order.current_status, False)
     return current_step not in {"报告出具", "报告邮寄", "报告归档", "已归档"}
 
@@ -71,6 +74,7 @@ def delete_project_related_data(db: Session, project: Project) -> None:
         db.query(Contract).filter(Contract.work_order_id.in_(work_order_ids)).delete(synchronize_session=False)
         db.query(ContractReviewRecord).filter(ContractReviewRecord.work_order_id.in_(work_order_ids)).delete(synchronize_session=False)
         db.query(Invoice).filter(Invoice.work_order_id.in_(work_order_ids)).delete(synchronize_session=False)
+        db.query(ReportRevision).filter(ReportRevision.work_order_id.in_(work_order_ids)).delete(synchronize_session=False)
         db.query(PrintRoomRecord).filter(PrintRoomRecord.work_order_id.in_(work_order_ids)).delete(synchronize_session=False)
         db.query(ReportMailingRecord).filter(ReportMailingRecord.work_order_id.in_(work_order_ids)).delete(synchronize_session=False)
         db.query(ReportVersion).filter(ReportVersion.work_order_id.in_(work_order_ids)).delete(synchronize_session=False)

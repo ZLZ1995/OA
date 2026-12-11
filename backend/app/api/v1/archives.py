@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_roles
 from app.db.session import get_db
+from app.services.contract_revision import lock_work_order
 from app.models.archive import Archive
 from app.models.print_room_record import PrintRoomRecord
 from app.models.project import Project
@@ -38,7 +39,7 @@ def create_archive(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles("ARCHIVE_MANAGER", "ADMIN")),
 ) -> ArchiveResponse:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == payload.work_order_id).first()
+    work_order = lock_work_order(db, payload.work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
 
@@ -79,7 +80,7 @@ def _ensure_archive_reviewer(db: Session, user_id: int) -> None:
 def _ensure_print_room_completed(db: Session, work_order: WorkOrder) -> None:
     issued_record = (
         db.query(PrintRoomRecord)
-        .filter(PrintRoomRecord.work_order_id == work_order.id)
+        .filter_by(work_order_id=work_order.id, report_round=work_order.report_round)
         .first()
     )
     if not issued_record:
@@ -92,7 +93,7 @@ def submit_archive(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == payload.work_order_id).first()
+    work_order = lock_work_order(db, payload.work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
     _ensure_project_operator(db, work_order, current_user)
@@ -144,7 +145,7 @@ def approve_archive(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles("ARCHIVE_MANAGER", "ADMIN")),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == payload.work_order_id).first()
+    work_order = lock_work_order(db, payload.work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
     if work_order.archive_reviewer_id != current_user.id and not any(item.role.code == "ADMIN" for item in current_user.roles):
@@ -186,7 +187,7 @@ def finalize_archive(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == payload.work_order_id).first()
+    work_order = lock_work_order(db, payload.work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
     _ensure_project_operator(db, work_order, current_user)
@@ -240,7 +241,7 @@ def reject_archive(
     current_user: User = Depends(get_current_user),
     _: set[str] = Depends(require_roles("ARCHIVE_MANAGER", "ADMIN")),
 ) -> dict[str, str]:
-    work_order = db.query(WorkOrder).filter(WorkOrder.id == payload.work_order_id).first()
+    work_order = lock_work_order(db, payload.work_order_id)
     if not work_order:
         raise HTTPException(status_code=404, detail="工单不存在")
     if work_order.archive_reviewer_id != current_user.id and not any(item.role.code == "ADMIN" for item in current_user.roles):

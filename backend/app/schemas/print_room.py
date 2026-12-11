@@ -2,7 +2,7 @@ from datetime import datetime
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class IssueOfficialContractRequest(BaseModel):
@@ -12,9 +12,10 @@ class IssueOfficialContractRequest(BaseModel):
 
 
 class IssuePaperReportRequest(BaseModel):
+    report_round: int = 0
     work_order_id: int
     paper_report_no: str
-    copy_count: int = 1
+    copy_count: int = Field(default=1, ge=1)
     remark: str | None = None
 
 

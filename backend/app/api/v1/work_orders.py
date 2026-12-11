@@ -70,6 +70,8 @@ STATUS_LABEL_MAP = {
 def _to_response(item: WorkOrder) -> WorkOrderResponse:
     data = WorkOrderResponse.model_validate(item, from_attributes=True).model_dump()
     data["current_status"] = STATUS_LABEL_MAP.get(item.current_status, item.current_status)
+    if item.report_round:
+        data['current_status'] = f"第 {item.report_round} 次修订 · {data['current_status']}"
     return WorkOrderResponse(**data)
 
 

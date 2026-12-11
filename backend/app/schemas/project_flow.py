@@ -47,6 +47,7 @@ class ProjectFlowResponse(BaseModel):
     parallel_workpaper_enabled: bool = False
     project: ProjectFlowProject
     current_work_order_id: int | None = None
+    report_round: int = 0
     current_work_order_status: str | None = None
     current_handler_user_id: int | None = None
     current_handler_username: str | None = None

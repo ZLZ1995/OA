@@ -8,6 +8,13 @@
       <el-tag effect="plain" type="primary">流程工作台</el-tag>
     </div>
 
+    <el-card v-if="recoveryTasks.length" shadow="never">
+      <template #header>原件处置待办</template>
+      <p v-for="task in recoveryTasks" :key="task.project_id + '-' + task.number">
+        {{ task.project_name }} · 第 {{ task.number }} 次修订 · 待核实或处置 {{ task.remaining }} 份
+        <el-button link type="primary" @click="router.push({ path: `/projects/${task.project_id}/flow`, query: { todoPanel: task.panel, revisionRound: task.number } })">办理</el-button>
+      </p>
+    </el-card>
     <div class="workbench-grid">
       <el-card class="create-card" shadow="never">
         <template #header>项目创建区</template>
@@ -450,7 +457,7 @@ import {
   type ReportType,
 } from '@/api/projects'
 import { listUserCandidates, type UserItem } from '@/api/users'
-import { getWorkbench, searchWorkbenchProjects, type WorkbenchProjectItem, type WorkbenchSearchFilters } from '@/api/workbench'
+import { getWorkbench, searchWorkbenchProjects, type WorkbenchProjectItem, type WorkbenchSearchFilters, type RecoveryTask } from '@/api/workbench'
 import { useAuthStore } from '@/store/auth'
 import { useNotificationStore } from '@/store/notification'
 import http from '@/api/http'
@@ -476,6 +483,7 @@ const auth = useAuthStore()
 const notifications = useNotificationStore()
 const todoTableRef = ref<{ setCurrentRow: (row: WorkbenchProjectItem) => void } | null>(null)
 const myProjects = ref<WorkbenchProjectItem[]>([])
+const recoveryTasks = ref<RecoveryTask[]>([])
 const todoProjects = ref<WorkbenchProjectItem[]>([])
 const emptyProjectSearch = (): WorkbenchSearchFilters => ({ keyword: '', project_no: '', project_name: '', client_name: '', creator: '' })
 const projectSearch = reactive(emptyProjectSearch())
@@ -504,7 +512,10 @@ async function fetchProjectRows(refreshMyProjects = true) {
       http.get('/operation-workpapers/tasks'),
     ])
     if (version !== projectRequestVersion) return false
-    if (data) myProjects.value = data.my_projects
+    if (data) {
+      myProjects.value = data.my_projects
+      recoveryTasks.value = data.recovery_tasks || []
+    }
     todoProjects.value = mergeWorkpaperTodos(result ? result.items : data?.todo_projects || [], workpapers.data, searching)
     searchTotal.value = result?.total || 0
     return true

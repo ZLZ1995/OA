@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.workflow_baseline import LEGACY, PARALLEL_WORKPAPER_V1, load_baseline
 from app.models.operation_workpaper import OperationWorkpaperReview, OperationWorkpaperSubmission
 from app.models.project import Project
+from app.services.report_revisions import in_current_round
 from app.models.review_record import ReviewRecord
 
 
@@ -91,6 +92,9 @@ def open_after_second(db, work_order):
     if not uses_parallel(db, work_order):
         return None
     review = db.query(OperationWorkpaperReview).filter_by(work_order_id=work_order.id).first()
+    if review and review.status == "WAIT_SECOND_REVIEW":
+        review.status = "DRAFT"
+        review.revision += 1
     if review is None:
         review = OperationWorkpaperReview(work_order_id=work_order.id, status="DRAFT", revision=0)
         db.add(review)
@@ -117,6 +121,7 @@ def assert_signoff_ready(db, work_order):
         return
     review = db.query(OperationWorkpaperReview).filter_by(work_order_id=work_order.id).first()
     third = db.query(ReviewRecord).filter_by(work_order_id=work_order.id, review_round="THIRD").filter(
+        in_current_round(ReviewRecord, work_order.id),
         ReviewRecord.action.in_(["APPROVE", "REJECT_RETURN"])
     ).order_by(ReviewRecord.id.desc()).first()
     if not review or review.status != "APPROVED" or not third or third.action != "APPROVE":

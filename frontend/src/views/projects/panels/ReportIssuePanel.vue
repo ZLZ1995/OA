@@ -1,6 +1,6 @@
 <template>
   <el-alert
-    v-if="!canPrintRoom"
+    v-if="!canPrintRoom && flowInfo?.project.project_leader_id !== auth.user?.id"
     type="info"
     :closable="false"
     title="当前账号仅可查看报告出具信息。"
@@ -24,7 +24,7 @@
             <el-input v-model="contractNo" :disabled="!canPrintRoom" />
           </el-form-item>
           <el-form-item label="纸质报告编号">
-            <el-input v-model="paperReportNo" :disabled="!canPrintRoom" />
+            <el-input v-model="paperReportNo" :disabled="!canPrintRoom || Boolean(flowInfo?.report_round)" />
           </el-form-item>
           <el-form-item label="签字评估师">
             <el-space direction="vertical" alignment="start">
@@ -109,6 +109,7 @@
               </template>
               <el-button type="danger" plain :disabled="!canPrintRoom" @click="contractError">合同正文退回重审</el-button>
               <el-button v-if="canReportErrorBack" type="danger" plain @click="reportErrorBack">报告有误返回文印室</el-button>
+              <ReportRevisionActions :work-order-id="workOrderId" :status="flowInfo?.current_work_order_status || ''" allow-start @changed="emit('changed')" />
             </div>
           </el-form-item>
         </el-form>
@@ -130,6 +131,7 @@
 </template>
 
 <script setup lang="ts">
+import ReportRevisionActions from './ReportRevisionActions.vue'
 import { computed, onMounted, ref, watch, type ComponentPublicInstance } from 'vue'
 import { ElMessage, type UploadFile } from 'element-plus'
 import UploadProgressInline from '@/components/common/UploadProgressInline.vue'
@@ -287,6 +289,7 @@ async function issueReport() {
     return
   }
   await issuePaperReport({
+    report_round: props.flowInfo?.report_round || 0,
     work_order_id: props.workOrderId,
     paper_report_no: paperReportNo.value.trim(),
     copy_count: copyCount.value,
@@ -381,7 +384,7 @@ async function goMailing() {
   }
   try {
     if (!['REPORT_MAILING', 'REPORT_MAILING_COMPLETED'].includes(props.flowInfo?.current_work_order_status || '')) {
-      await startReportMailing(props.workOrderId)
+      await startReportMailing(props.workOrderId, props.flowInfo?.report_round)
       ElMessage.success('已进入报告邮寄')
     }
     emit('navigate', 'mailing')

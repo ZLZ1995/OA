@@ -34,9 +34,11 @@ export interface WorkbenchProjectItem {
   latest_remind_at?: string | null
 }
 
+export interface RecoveryTask { project_id: number, project_name: string, number: number, remaining: number, panel: string }
+
 export async function getWorkbench() {
   const { data } = await http.get('/workbench')
-  return data as { my_projects: WorkbenchProjectItem[]; todo_projects: WorkbenchProjectItem[] }
+  return data as { my_projects: WorkbenchProjectItem[]; todo_projects: WorkbenchProjectItem[], recovery_tasks: RecoveryTask[] }
 }
 
 export interface WorkbenchSearchFilters {

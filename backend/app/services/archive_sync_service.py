@@ -1,5 +1,7 @@
+from sqlalchemy import case
 from sqlalchemy.orm import Session
 
+from app.services.report_revisions import in_current_round
 from app.models.work_order import WorkOrder
 from app.models.work_order_file import WorkOrderFile
 
@@ -15,6 +17,9 @@ def is_signoff_source_category(file_category: str) -> bool:
 def get_latest_signoff_source_files(db: Session, work_order_id: int) -> list[WorkOrderFile]:
     rows: list[WorkOrderFile] = []
     for category in SIGNOFF_SOURCE_CATEGORIES:
+        priority = case({'REVIEW_EXTERNAL_THIRD': 3, 'REVIEW_THIRD': 2},
+                        value=WorkOrderFile.business_stage, else_=1)
+        sort = [priority.desc()] if category == 'REPORT_ZIP' else []
         row = (
             db.query(WorkOrderFile)
             .filter(
@@ -23,7 +28,7 @@ def get_latest_signoff_source_files(db: Session, work_order_id: int) -> list[Wor
                 WorkOrderFile.is_current.is_(True),
                 WorkOrderFile.business_stage != ARCHIVE_STAGE,
             )
-            .order_by(WorkOrderFile.version_no.desc())
+            .order_by(*sort, WorkOrderFile.version_no.desc(), WorkOrderFile.id.desc())
             .first()
         )
         if row:
@@ -51,6 +56,7 @@ def upsert_archive_synced_file(db: Session, work_order: WorkOrder, source_file: 
         db.query(WorkOrderFile)
         .filter(
             WorkOrderFile.work_order_id == work_order.id,
+            in_current_round(WorkOrderFile, work_order.id),
             WorkOrderFile.file_category == source_file.file_category,
             WorkOrderFile.business_stage == ARCHIVE_STAGE,
             WorkOrderFile.source_type == SIGNOFF_SYNC_SOURCE_TYPE,
